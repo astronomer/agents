@@ -13,7 +13,7 @@ These commands assume `af` is on PATH. Run via `astro otto` to get it automatica
 
 ## Astro MCP
 
-If the DAG runs on an **Astro deployment** and tools from the Astro MCP are available in this session (for example `list_deployments` and `get_task_logs`; the prefix depends on the client), use them for the read-only steps below. Otherwise use `af`.
+If the DAG runs on an **Astro deployment** and tools from the Astro MCP are available in this session (for example `list_deployments` and `get_task_logs`; the prefix depends on the client), use them for the steps below. Otherwise use `af`.
 
 | Step | Astro MCP tool |
 |------|----------------|
@@ -24,12 +24,15 @@ If the DAG runs on an **Astro deployment** and tools from the Astro MCP are avai
 | Import errors | `get_airflow_api` with `deploymentId` and `path` `importErrors` |
 | Recent deploys | `list_deploys` |
 | Scheduler, worker or DAG processor errors | `get_deployment_logs` with `sources` and `searchText` |
+| AI root-cause diagnosis of a failed run or task | `start_investigation`, then `get_investigation` until it's completed, then `get_investigation_diagnosis_result` |
 
 `get_airflow_api` requires `deploymentId` (from `list_deployments`) and a `path` relative to the API root, with no leading slash. In `query`, an array repeats the parameter, so the `state` filter above matches either state. These paths and the `state` filter work on Airflow 2 and 3.
 
 Airflow 3 ignores query parameters it doesn't know, so a misspelled or version-specific filter (for example `execution_date` on Airflow 2 vs `logical_date` on Airflow 3) returns unfiltered results instead of an error. For any other path or filter, call `search_airflow_api` with the `deploymentId` first to get the exact names for that deployment's Airflow version.
 
-The Astro MCP is read-only. Clearing, deleting or re-triggering runs still needs `af`. The **airflow** skill's Astro MCP section explains how to point `af` at the deployment.
+`start_investigation` runs an Astronomer AI diagnosis in the background and returns the existing run if the same failure was already investigated. Poll `get_investigation` every 15-30 seconds. The diagnosis has a root cause, a suggested fix and evidence; treat it as a lead and confirm it against the task logs before you report it. It's a Labs feature, it's rate limited per organization, and it needs permission to read task logs across the whole deployment (a DAG-level role isn't enough). If it fails or is refused, carry on with the steps below.
+
+To clear, re-trigger or delete runs on the deployment, use `write_airflow_api` or `delete_airflow_api` as described in the **airflow** skill's Astro MCP section, after the user confirms.
 
 ---
 
@@ -143,7 +146,7 @@ How to prevent this from happening again:
 - Pin dependencies (constraints file, lockfile, or upper-bound specifiers on venv/external/pod operators) to avoid silent upstream drift?
 
 ### Quick Commands
-Provide ready-to-use commands. These use `af` even when the Astro MCP is connected, because the MCP can't change state:
+Provide ready-to-use commands. If the DAG runs on Astro and the Astro MCP is connected, also offer to make the change with `write_airflow_api` or `delete_airflow_api` (see the **airflow** skill's Astro MCP section):
 - To clear and rerun the entire DAG run: `af runs clear <dag_id> <run_id>`
 - To clear and rerun specific failed tasks: `af tasks clear <dag_id> <run_id> <task_ids> -D`
 - To delete a stuck or unwanted run: `af runs delete <dag_id> <run_id>`

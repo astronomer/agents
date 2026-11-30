@@ -22,8 +22,10 @@ If tools from the Astro MCP are available in this session (for example `list_dep
 | `astro deployment list` | `list_deployments` |
 | `astro deployment inspect` | `get_deployment` |
 | Deploy history | `list_deploys` |
+| Current organization | `get_organization` |
+| Clusters | `list_clusters`, `get_cluster` |
 
-The Astro MCP is read-only. Logging in, switching workspaces, creating, updating or deleting deployments, deploying code, and managing tokens all still need the `astro` CLI.
+The Astro MCP can't change Astro itself. Logging in, switching workspaces, creating, updating or deleting deployments, deploying code, and managing tokens all still need the `astro` CLI. (It can change a deployment's Airflow, such as triggering or clearing runs; see the **airflow** skill.)
 
 The Astro MCP signs in separately from the `astro` CLI, so the two can be in different organizations and workspaces. Before running any CLI command on a deployment the MCP found, read-only or not:
 

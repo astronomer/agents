@@ -14,7 +14,7 @@ This skill helps you diagnose and troubleshoot production Astronomer deployments
 
 ## Astro MCP
 
-If tools from the Astro MCP are available in this session (for example `list_deployments` and `get_deployment_logs`; the prefix depends on the client), use them for the read-only steps in this skill. Otherwise use the `astro` commands below.
+If tools from the Astro MCP are available in this session (for example `list_deployments` and `get_deployment_logs`; the prefix depends on the client), use them for the lookups in this skill. Otherwise use the `astro` commands below.
 
 | Astro CLI | Astro MCP tool |
 |-----------|----------------|
@@ -28,9 +28,9 @@ If tools from the Astro MCP are available in this session (for example `list_dep
 Notes:
 - `get_deployment_logs` searches a window of at most 24 hours (`range` in seconds, or `startDate` and `endDate`). It has no log-level filter, so search for `ERROR`, `Traceback` or the error text with `searchText`.
 - The Astro MCP signs in separately from the `astro` CLI, so the two can be in different organizations or workspaces. Before combining MCP results with an `astro` command on the same deployment, run `astro deployment inspect <deployment-id>` with the ID the MCP showed and check that the name matches. If it isn't found, ask the user which organization or workspace to use; see the **managing-astro-deployments** skill.
-- For DAG runs and task logs on the deployment, use `list_dag_runs` and `get_task_logs` (see the **airflow** and **debugging-dags** skills).
+- For DAG runs and task logs on the deployment, use `list_dag_runs` and `get_task_logs`. For an AI root-cause diagnosis of a failed run, use `start_investigation` (see the **debugging-dags** skill).
 - For a deployment's environment variables, keep using `astro deployment variable list`. `list_environment_objects` doesn't replace it: it returns objects from Astro's Environment Manager, which are stored separately from the environment variables set on the deployment. Use it as an extra source when a connection or variable could come from the Environment Manager.
-- The Astro MCP is read-only. Creating, updating or deleting environment variables still needs the `astro` CLI.
+- The Astro MCP can't change a deployment's settings or environment variables. Creating, updating or deleting them still needs the `astro` CLI.
 
 ---
 

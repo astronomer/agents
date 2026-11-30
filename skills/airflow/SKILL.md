@@ -1,6 +1,6 @@
 ---
 name: airflow
-description: Queries, manages, and troubleshoots Apache Airflow using the `af` CLI, or the Astro MCP for read-only work on Astro deployments when it's connected. Use when working with anything related to Airflow - a DAG, a DAG run, a task log, an import or parse error, a broken DAG, or any Airflow operation. Covers listing and triggering DAGs, retrying runs, reading task logs, diagnosing failures, debugging import and parse errors, checking connections, variables and pools, exploring the REST API, and monitoring health (for example "trigger a pipeline", "retry a run", "list connections", "check Airflow health", "why did my DAG fail"). This is the entrypoint that routes to sibling skills for authoring, testing, deploying, and migrating Airflow 2 to 3. Not for warehouse/SQL analytics on Airflow metadata tables (use analyzing-data); for deep root-cause reports use debugging-dags or airflow-investigation.
+description: Queries, manages, and troubleshoots Apache Airflow using the `af` CLI, or the Astro MCP for Astro deployments when it's connected. Use when working with anything related to Airflow - a DAG, a DAG run, a task log, an import or parse error, a broken DAG, or any Airflow operation. Covers listing and triggering DAGs, retrying runs, reading task logs, diagnosing failures, debugging import and parse errors, checking connections, variables and pools, exploring the REST API, and monitoring health (for example "trigger a pipeline", "retry a run", "list connections", "check Airflow health", "why did my DAG fail"). This is the entrypoint that routes to sibling skills for authoring, testing, deploying, and migrating Airflow 2 to 3. Not for warehouse/SQL analytics on Airflow metadata tables (use analyzing-data); for deep root-cause reports use debugging-dags or airflow-investigation.
 ---
 
 # Airflow Operations
@@ -42,7 +42,7 @@ These commands assume `af` is on PATH. Run via `astro otto` to get it automatica
 
 ## Astro MCP
 
-If tools from the Astro MCP are available in this session (for example `list_deployments` and `get_airflow_api`; the prefix depends on the client), use them for read-only work on **Astro deployments**. Use `af` for local or open-source Airflow, for anything that changes state, and whenever the Astro MCP isn't connected.
+If tools from the Astro MCP are available in this session (for example `list_deployments` and `get_airflow_api`; the prefix depends on the client), use them for **Astro deployments**. Use `af` for local or open-source Airflow, and whenever the Astro MCP isn't connected.
 
 | Task | Astro MCP tool |
 |------|----------------|
@@ -51,16 +51,27 @@ If tools from the Astro MCP are available in this session (for example `list_dep
 | List runs, find failures | `list_dag_runs` (filter by `state`, date range) |
 | Read task logs | `get_task_logs` |
 | Anything else in the Airflow REST API (task instances, XComs, event logs, import errors, pools...) | `search_airflow_api` to find the path, then `get_airflow_api` |
+| Trigger a run, pause or unpause a DAG, clear tasks or runs, set a run or task state | `write_airflow_api` |
+| Delete a run | `delete_airflow_api` |
 | Connections and Airflow variables managed in Astro | `list_environment_objects` |
 
-`get_airflow_api` can't read connections, variables or config, and `list_environment_objects` only returns objects managed in Astro's Environment Manager. For connections and variables stored in Airflow itself, use `af config connections` and `af config variables`.
+The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific tasks, such as upgrading Airflow on a deployment. Check it when no skill here covers the task.
 
-The Astro MCP can't change anything. Triggering, clearing or deleting runs, pausing or unpausing DAGs, and `af api` calls with `-X POST/PATCH/DELETE` still need `af`, pointed at the deployment:
+### Changing state with the Astro MCP
+
+`write_airflow_api` (POST, PATCH or PUT) and `delete_airflow_api` act on the deployment's live Airflow, as the user, with their Astro role's permissions. Airflow answers 403 for anything the role can't change.
+
+- Ask the user before every write or delete, naming the deployment, DAG and run. Deletes can't be undone.
+- Where an operation takes `dry_run` (clearing tasks or runs, setting a task's state), put it in the body, never the query. Send `true` first and show the user what would change, then send `false`.
+- Paths and bodies differ between Airflow 2 and 3. For example, a trigger on Airflow 3 is `POST dags/<dag_id>/dagRuns` with `{"logical_date": null, "conf": {}}`, and on Airflow 2 it takes `execution_date`. `write_airflow_api`'s description lists the common writes for both versions. `search_airflow_api` only lists reads.
+- A write is never retried. If one times out, check the result with `get_airflow_api` before sending it again.
+
+### What the Astro MCP can't reach
+
+Connections, variables and config can't be read or changed through the Astro MCP, and `list_environment_objects` only returns objects managed in Astro's Environment Manager. For connections and variables stored in Airflow itself, use `af config connections`, `af config variables` and `af api`, pointed at the deployment:
 
 1. Run `af instance list` and look for an instance whose URL matches the deployment. If one exists, `af instance use <name>`.
 2. Otherwise run `af instance discover astro` as described in **Instance Configuration** below (dry run first, then with the user's consent), then `af instance use <name>`. Run `astro login` first if needed.
-
-The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific tasks, such as upgrading Airflow on a deployment. Check it when no skill here covers the task.
 
 ## Instance Configuration
 
