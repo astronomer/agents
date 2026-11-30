@@ -61,8 +61,9 @@ The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific 
 
 `write_airflow_api` (POST, PATCH or PUT) and `delete_airflow_api` act on the deployment's live Airflow, as the user, with their Astro role's permissions. Airflow answers 403 for anything the role can't change.
 
-- Ask the user before every write or delete, naming the deployment, DAG and run. Deletes can't be undone.
-- Where an operation takes `dry_run` (clearing tasks or runs, setting a task's state), put it in the body, never the query. Send `true` first and show the user what would change, then send `false`.
+- Where an operation takes `dry_run` (clearing tasks or runs, setting a task's state), put it in the body, never the query. Send `true` first; that needs no approval because it changes nothing.
+- Before every real write or delete, show the user what you'll change and wait for a yes, even when they asked for the change. Name the deployment, DAG and run, and, after a dry run, what it said would change. A request like "clear the latest failed run" doesn't approve the run you picked or the tasks the dry run found. Deletes can't be undone.
+- If no one can answer, for example in a headless run, stop after the dry run and report the call you would send.
 - Paths and bodies differ between Airflow 2 and 3. For example, a trigger on Airflow 3 is `POST dags/<dag_id>/dagRuns` with `{"logical_date": null, "conf": {}}`, and on Airflow 2 it takes `execution_date`. `write_airflow_api`'s description lists the common writes for both versions. `search_airflow_api` only lists reads.
 - A write is never retried. If one times out, check the result with `get_airflow_api` before sending it again.
 
