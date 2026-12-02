@@ -61,7 +61,7 @@ The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific 
 
 `write_airflow_api` (POST, PATCH or PUT) and `delete_airflow_api` act on the deployment's live Airflow, as the user, with their Astro role's permissions. Airflow answers 403 for anything the role can't change.
 
-- Where an operation takes `dry_run` (clearing tasks or runs, setting a task's state), put it in the body, never the query. Send `true` first; that needs no approval because it changes nothing.
+- Where an operation takes `dry_run` (clearing tasks or runs, and setting a task's state on Airflow 2), set it explicitly in the body, never the query; its default differs across operations and Airflow versions. Send `true` first; that needs no approval because it changes nothing. On Airflow 3, a task's state change is previewed by sending the same body to the task instance's path plus `/dry_run`, not with a body field. A preview lists the task instances that would change; if the response shows a change was applied instead, tell the user at once what changed.
 - Before every real write or delete, show the user what you'll change and wait for a yes, even when they asked for the change. Name the deployment, DAG and run, and, after a dry run, what it said would change. A request like "clear the latest failed run" doesn't approve the run you picked or the tasks the dry run found. Deletes can't be undone.
 - If no one can answer, for example in a headless run, stop after the dry run and report the call you would send.
 - Paths and bodies differ between Airflow 2 and 3. For example, a trigger on Airflow 3 is `POST dags/<dag_id>/dagRuns` with `{"logical_date": null, "conf": {}}`, and on Airflow 2 it takes `execution_date`. `write_airflow_api`'s description lists the common writes for both versions. `search_airflow_api` only lists reads.
@@ -72,7 +72,7 @@ The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific 
 Connections, variables and config can't be read or changed through the Astro MCP, and `list_environment_objects` only returns objects managed in Astro's Environment Manager. For connections and variables stored in Airflow itself, use `af config connections`, `af config variables` and `af api`, pointed at the deployment:
 
 1. Run `af instance list` and look for an instance whose URL matches the deployment. If one exists, `af instance use <name>`.
-2. Otherwise run `af instance discover astro` as described in **Instance Configuration** below (dry run first, then with the user's consent), then `af instance use <name>`. Run `astro login` first if needed.
+2. Otherwise run `af instance discover astro --dry-run`, then, with the user's consent, `af instance discover astro --local` so the instances go to the gitignored `.astro/config.local.yaml`, not the committed `.astro/config.yaml` (see **Instance Configuration** below). Then `af instance use <name>`. Run `astro login` first if needed.
 
 ## Instance Configuration
 
