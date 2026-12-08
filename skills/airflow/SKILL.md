@@ -72,7 +72,7 @@ The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific 
 Connections, variables and config can't be read or changed through the Astro MCP, and `list_environment_objects` only returns objects managed in Astro's Environment Manager. For connections and variables stored in Airflow itself, use `af config connections`, `af config variables` and `af api`, pointed at the deployment:
 
 1. Run `af instance list` and look for an instance whose URL matches the deployment. If one exists, `af instance use <name>`.
-2. Otherwise run `af instance discover astro --dry-run`, then, with the user's consent, `af instance discover astro --local` so the instances go to the gitignored `.astro/config.local.yaml`, not the committed `.astro/config.yaml` (see **Instance Configuration** below). Then `af instance use <name>`. Run `astro login` first if needed.
+2. Otherwise check `af --version`: below 0.7.0, discovery creates an API token for each deployment in Astro, so tell the user that before asking for consent. Run `af instance discover astro --dry-run`, then, with the user's consent, `af instance discover astro --local` so the instances go to the gitignored `.astro/config.local.yaml`, not the committed `.astro/config.yaml` (see **Instance Configuration** below). `--local` only works inside an Astro project (a directory containing `.astro/`); outside one, use `--global` to write to `~/.astro/config.yaml`. Then `af instance use <name>`. Run `astro login` first if needed.
 
 ## Instance Configuration
 

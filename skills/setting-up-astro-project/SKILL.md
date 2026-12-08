@@ -118,6 +118,6 @@ astro dev parse
 ## Related Skills
 
 - **managing-astro-local-env**: Start, stop, and troubleshoot the local environment
-- **authoring-dags**: Write and validate DAGs (uses MCP tools)
-- **testing-dags**: Test DAGs (uses MCP tools)
+- **authoring-dags**: Write and validate DAGs (uses the `af` CLI)
+- **testing-dags**: Test DAGs (uses the `af` CLI)
 - **deploying-airflow**: Deploy DAGs to production (Astro, Docker Compose, Kubernetes)
