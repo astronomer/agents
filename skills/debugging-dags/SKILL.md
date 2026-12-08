@@ -11,6 +11,29 @@ You are a data engineer debugging a failed Airflow DAG. Follow this systematic a
 
 These commands assume `af` is on PATH. Run via `astro otto` to get it automatically, or install standalone with `uv tool install astro-airflow-mcp`.
 
+## Astro MCP
+
+If the DAG runs on an **Astro deployment** and tools from the Astro MCP are available in this session (for example `list_deployments` and `get_task_logs`; the prefix depends on the client), use them for the steps below. Otherwise use `af`.
+
+| Step | Astro MCP tool |
+|------|----------------|
+| Find the deployment | `list_deployments` |
+| Find failed runs | `list_dag_runs` with `state` set to `failed` |
+| Find the failed task in a run | `get_airflow_api` with `deploymentId`, `path` `dags/<dag_id>/dagRuns/<run_id>/taskInstances` and `query` `{"state": ["failed", "upstream_failed"]}` |
+| Read task logs | `get_task_logs` (pass `tryNumber` for an earlier try) |
+| Import errors | `get_airflow_api` with `deploymentId` and `path` `importErrors` |
+| Recent deploys | `list_deploys` |
+| Scheduler, worker or DAG processor errors | `get_deployment_logs` with `sources` and `searchText` |
+| AI root-cause diagnosis of a failed run or task | `start_investigation`, then `get_investigation` until it's completed, then `get_investigation_diagnosis_result` |
+
+`get_airflow_api` requires `deploymentId` (from `list_deployments`) and a `path` relative to the API root, with no leading slash. In `query`, an array repeats the parameter, so the `state` filter above matches either state. These paths and the `state` filter work on Airflow 2 and 3.
+
+Airflow 3 ignores query parameters it doesn't know, so a misspelled or version-specific filter (for example `execution_date` on Airflow 2 vs `logical_date` on Airflow 3) returns unfiltered results instead of an error. For any other path or filter, call `search_airflow_api` with the `deploymentId` first to get the exact names for that deployment's Airflow version.
+
+`start_investigation` runs an Astronomer AI diagnosis in the background and returns the existing run if the same failure was already investigated. It takes a minute or more. Start it first, work through the steps below while it runs, and call `get_investigation` between steps, not back to back; the tool asks for 15-30 seconds between checks. If it's still running when your own diagnosis is done, report that with its run ID so the user can ask for the result later. The diagnosis has a root cause, a suggested fix and evidence; treat it as a lead and confirm it against the task logs before you report it. It's a Labs feature, it's rate limited per organization, and it needs permission to read task logs across the whole deployment (a DAG-level role isn't enough). If it fails, times out (`timed_out`) or is refused, carry on with the steps below.
+
+To clear, re-trigger or delete runs on the deployment, use `write_airflow_api` or `delete_airflow_api` as described in the **airflow** skill's Astro MCP section, after the user confirms.
+
 ---
 
 ## Step 1: Identify the Failure
@@ -87,7 +110,8 @@ A release timestamp landing between the last green run and the first red run, fo
 
 If you're running on Astro, these additional tools can help with diagnosis:
 
-- **Deployment activity log**: Check the Astro UI for recent deploys — a failed deploy or recent code change is often the cause of sudden failures
+- **Recent deploys**: A failed deploy or recent code change is often the cause of sudden failures. With the Astro MCP, call `list_deploys` and look for a deploy between the last green run and the first red run. Without the MCP, check the deployment's activity in the Astro UI.
+- **Component logs**: With the Astro MCP, `get_deployment_logs` searches scheduler, worker, triggerer and DAG processor logs for errors that never reach a task log, such as pod evictions, OOM kills, or parse failures. Without it, use `astro deployment logs` (see the **troubleshooting-astro-deployments** skill).
 - **Astro alerts**: Configure alerts in the Astro UI for proactive failure monitoring (DAG failure, task duration, SLA miss)
 - **Observability**: Use the Astro [observability dashboard](https://www.astronomer.io/docs/astro/airflow-alerts) to track DAG health trends and spot recurring issues
 
@@ -122,7 +146,7 @@ How to prevent this from happening again:
 - Pin dependencies (constraints file, lockfile, or upper-bound specifiers on venv/external/pod operators) to avoid silent upstream drift?
 
 ### Quick Commands
-Provide ready-to-use commands:
+Provide ready-to-use commands. If the DAG runs on Astro and the Astro MCP is connected, also offer to make the change with `write_airflow_api` or `delete_airflow_api` (see the **airflow** skill's Astro MCP section):
 - To clear and rerun the entire DAG run: `af runs clear <dag_id> <run_id>`
 - To clear and rerun specific failed tasks: `af tasks clear <dag_id> <run_id> <task_ids> -D`
 - To delete a stuck or unwanted run: `af runs delete <dag_id> <run_id>`
