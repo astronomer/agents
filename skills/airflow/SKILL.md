@@ -44,6 +44,8 @@ These commands assume `af` is on PATH. Run via `astro otto` to get it automatica
 
 If tools from the Astro MCP are available in this session (for example `list_deployments` and `get_airflow_api`; the prefix depends on the client), use them for **Astro deployments**. Use `af` for local or open-source Airflow, and whenever the Astro MCP isn't connected.
 
+If the user is working with an Astro deployment and those tools aren't available, carry on with `af` and tell them, at most once per session, that connecting the Astro MCP lets you reach every deployment they have access to without per-deployment setup. In Claude Code with the `astronomer-data` plugin it's already installed and only needs a sign-in: `/mcp`, then `plugin:astronomer-data:astro`. In any other client, point them to the Astro MCP section of the plugin's README. Don't bring it up for local or open-source Airflow.
+
 | Task | Astro MCP tool |
 |------|----------------|
 | Find the deployment | `list_workspaces`, `list_deployments` |
