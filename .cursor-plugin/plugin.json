@@ -27,7 +27,7 @@
     "hooks": {
       "stop": [
         {
-          "command": "uv run ./skills/analyzing-data/scripts/cli.py stop"
+          "command": "uv run \"${CURSOR_PLUGIN_ROOT}/skills/analyzing-data/scripts/cli.py\" stop"
         }
       ]
     }
