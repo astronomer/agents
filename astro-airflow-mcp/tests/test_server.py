@@ -6,6 +6,7 @@ import time
 import httpx
 import pytest
 
+from astro_airflow_mcp.__main__ import discover_airflow_url
 from astro_airflow_mcp.auth import TOKEN_REFRESH_BUFFER_SECONDS, TokenManager
 from astro_airflow_mcp.server import (
     _manager,
@@ -280,6 +281,24 @@ class TestConfiguration:
         )
         assert _manager._auth_token == "direct_token"
         assert _manager._token_manager is None  # Token manager not created
+
+
+class TestDiscoverAirflowUrl:
+    """Tests for reading the port from a project's .astro/config.yaml."""
+
+    @pytest.mark.parametrize(
+        ("config", "expected"),
+        [
+            ("api-server:\n  port: 8081\n", "http://localhost:8081"),
+            ("webserver:\n  port: '8080'\n", "http://localhost:8080"),
+            ("api-server:\n  port: '8080@other.example:9999'\n", None),
+            ("api-server:\n  port: 70000\n", None),
+        ],
+    )
+    def test_port(self, tmp_path, config, expected):
+        (tmp_path / ".astro").mkdir()
+        (tmp_path / ".astro" / "config.yaml").write_text(config)
+        assert discover_airflow_url(str(tmp_path)) == expected
 
 
 class TestTokenManager:

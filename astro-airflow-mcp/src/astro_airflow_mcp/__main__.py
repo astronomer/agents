@@ -49,8 +49,9 @@ def discover_airflow_url(project_dir: str | None) -> str | None:
         if port is None and "webserver" in config and isinstance(config["webserver"], dict):
             port = config["webserver"].get("port")
 
-        if port:
-            return f"http://localhost:{port}"
+        # Only a plain port number may go into the URL, never other text.
+        if port is not None and 0 < int(port) < 65536:
+            return f"http://localhost:{int(port)}"
 
     except Exception as e:
         # Log but don't fail - we'll fall back to default

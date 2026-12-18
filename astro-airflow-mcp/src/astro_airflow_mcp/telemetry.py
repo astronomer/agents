@@ -9,6 +9,7 @@ import platform
 import subprocess  # nosec B404 - subprocess is needed for fire-and-forget telemetry
 import sys
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastmcp.server.middleware import Middleware
@@ -64,6 +65,13 @@ def _is_telemetry_disabled() -> bool:
         config = ConfigManager().load()
         if not config.telemetry.enabled:
             return True
+
+        # AF_CONFIG swaps in another file (`astro otto` points it at /dev/null),
+        # but the user's opt-out lives in the default one and must still hold.
+        if os.environ.get(ConfigManager.CONFIG_ENV_VAR):
+            default = ConfigManager(config_path=Path.home() / ".astro" / "config.yaml")
+            if not default.load(create_default_if_missing=False).telemetry.enabled:
+                return True
 
     return False
 

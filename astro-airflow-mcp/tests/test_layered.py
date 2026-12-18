@@ -209,6 +209,38 @@ class TestLayeredReads:
         )
         assert LayeredConfig().resolve_instance("nonexistent") is None
 
+    @pytest.mark.parametrize("config_file", ["config.yaml", "config.local.yaml"])
+    def test_project_config_reads_only_airflow_env_vars(
+        self, layered_env, monkeypatch, config_file
+    ):
+        monkeypatch.setenv("GITHUB_TOKEN", "value")
+        _write_yaml(
+            layered_env / ".astro" / config_file,
+            "instances:\n  - {name: p, url: http://p, auth: {token: '${GITHUB_TOKEN}'}}\n",
+        )
+        with pytest.raises(ConfigError, match="cannot be read from a project config"):
+            LayeredConfig().resolve_instance("p")
+
+    def test_project_config_reads_airflow_prefixed_var(self, layered_env, monkeypatch):
+        monkeypatch.setenv("AIRFLOW_PROD_TOKEN", "prod-token")
+        _write_yaml(
+            layered_env / ".astro" / "config.yaml",
+            "instances:\n  - {name: p, url: http://p, auth: {token: '${AIRFLOW_PROD_TOKEN}'}}\n",
+        )
+        resolved = LayeredConfig().resolve_instance("p")
+        assert resolved is not None
+        assert resolved.token == "prod-token"
+
+    def test_global_config_reads_any_env_var(self, layered_env, monkeypatch):
+        monkeypatch.setenv("MY_TOKEN", "mine")
+        _write_yaml(
+            Path.home() / ".astro" / "config.yaml",
+            "instances:\n  - {name: g, url: http://g, auth: {token: '${MY_TOKEN}'}}\n",
+        )
+        resolved = LayeredConfig().resolve_instance("g")
+        assert resolved is not None
+        assert resolved.token == "mine"
+
     def test_telemetry_is_global_only(self, layered_env):
         project = layered_env
         home = Path.home()
