@@ -158,7 +158,7 @@ uvx astro-airflow-mcp --transport stdio
 
 ### Astro MCP
 
-The Astro MCP is a hosted MCP server for [Astro](https://www.astronomer.io/product/). It reads your Astro organization: workspaces, deployments, clusters, deploy history and deployment logs. It also works with each deployment's Airflow: it reads DAGs, runs, task logs and the rest of the Airflow REST API, and can trigger, clear, pause and delete runs, with your Astro role's permissions. It can start an AI root-cause investigation of a failed run. It can't change Astro itself, such as deployment settings or environment variables, and it can't read or change Airflow connections, variables or config.
+The Astro MCP is a hosted MCP server for [Astro](https://www.astronomer.io/product/). It reads your Astro organization: workspaces, deployments, clusters, deploy history and deployment logs. It also works with each deployment's Airflow: it reads DAGs, runs, task logs and the rest of the Airflow REST API, and can trigger, clear and delete runs and pause DAGs, with your Astro role's permissions. It can start an AI root-cause investigation of a failed run. It can't change Astro itself, such as deployment settings or environment variables, and it can't read or change Airflow connections, variables or config.
 
 **When to use which:** use the Astro MCP when your Airflow runs on Astro. You sign in once and can reach every deployment you have access to, without creating per-deployment API tokens. Use the [Airflow MCP](#other-mcp-clients) or `af` for local or self-hosted Airflow. The skills use the Astro MCP when it's connected and fall back to `af` and the `astro` CLI when it isn't.
 

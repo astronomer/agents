@@ -71,8 +71,9 @@ The Astro MCP's `list_skills` tool returns Astronomer guides for Astro-specific 
 
 Connections, variables and config can't be read or changed through the Astro MCP, and `list_environment_objects` only returns objects managed in Astro's Environment Manager. For connections and variables stored in Airflow itself, use `af config connections`, `af config variables` and `af api`, pointed at the deployment:
 
-1. Run `af instance list` and look for an instance whose URL matches the deployment. If one exists, `af instance use <name>`.
-2. Otherwise check `af --version`: below 0.7.0, discovery creates an API token for each deployment in Astro, so tell the user that before asking for consent. Run `af instance discover astro --dry-run`, then, with the user's consent, `af instance discover astro --local` so the instances go to the gitignored `.astro/config.local.yaml`, not the committed `.astro/config.yaml` (see **Instance Configuration** below). `--local` only works inside an Astro project (a directory containing `.astro/`); outside one, use `--global` to write to `~/.astro/config.yaml`. Then `af instance use <name>`. Run `astro login` first if needed.
+1. Check whether `AIRFLOW_API_URL` is set in the environment. If it is, `af` sends every command to that URL and ignores the selected instance's URL and credentials, so `af instance use` has no effect. Run the `af` commands below with it unset (`env -u AIRFLOW_API_URL af ...`).
+2. Run `af instance list` and look for an instance whose URL matches the deployment. If one exists, `af instance use <name>`.
+3. Otherwise check `af --version`. Below 0.7.0, discovery creates an API token for each deployment in Astro, so tell the user that before asking for consent. Below 0.8.0, the `--local` and `--global` flags don't exist, so upgrade first (`uv tool upgrade astro-airflow-mcp`). Run `af instance discover astro --dry-run`. Discovery only covers the `astro` CLI's current workspace: if the deployment isn't listed, add `--all-workspaces`, and if it's still missing the CLI is in a different organization than the Astro MCP (see the org check in the **managing-astro-deployments** skill). Then, with the user's consent, `af instance discover astro --local` so the instances go to the gitignored `.astro/config.local.yaml`, not the committed `.astro/config.yaml` (see **Instance Configuration** below). `--local` only works inside an Astro project (a directory containing `.astro/`); outside one, use `--global` to write to `~/.astro/config.yaml`. Then `af instance use <name>`. Run `astro login` first if needed.
 
 ## Instance Configuration
 
@@ -101,6 +102,7 @@ af instance discover local --scan     # Deep scan all ports 1024-65535
 # running discover without it. The non-dry-run mode writes the discovered
 # instances to config (the project's committed .astro/config.yaml when inside
 # a project; pass --local for the gitignored .astro/config.local.yaml).
+# --local and --global need astro-airflow-mcp 0.8.0 or later.
 # From astro-airflow-mcp 0.7.0, Astro instances authenticate with the user's
 # `astro login` session and no API tokens are created. Older versions create
 # an API token per deployment in Astro, so check `af --version` and tell the
