@@ -10,7 +10,7 @@ This skill helps you manage your local Airflow environment using the Astro CLI.
 Two modes: **Docker** (default, uses containers) and **Standalone** (Docker-free, uses a local venv — requires Airflow 3 + `uv`).
 
 > **To set up a new project**, see the **setting-up-astro-project** skill.
-> **When Airflow is running**, use MCP tools from **authoring-dags** and **testing-dags** skills.
+> **When Airflow is running**, use the `af` CLI as described in the **authoring-dags** and **testing-dags** skills.
 
 ---
 
@@ -316,6 +316,6 @@ astro dev upgrade-test
 ## Related Skills
 
 - **setting-up-astro-project**: Initialize projects and configure dependencies
-- **authoring-dags**: Write DAGs (uses MCP tools, requires running Airflow)
-- **testing-dags**: Test DAGs (uses MCP tools, requires running Airflow)
+- **authoring-dags**: Write DAGs (uses the `af` CLI, requires running Airflow)
+- **testing-dags**: Test DAGs (uses the `af` CLI, requires running Airflow)
 - **deploying-airflow**: Deploy DAGs to production (Astro, Docker Compose, Kubernetes)
