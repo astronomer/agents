@@ -31,6 +31,7 @@ from astro_airflow_mcp._astro_session import (
     _bearer_from_ctx,
     _config_path,
     _context_key,
+    _deployment_host_allowed,
     _find_context,
     _parse_expiry,
     _read_yaml,
@@ -42,6 +43,7 @@ __all__ = [
     "EXPIRY_SKEW_SECONDS",
     "REFRESH_DEBOUNCE_SECONDS",
     "AstroAuthConfigUnreachableError",
+    "AstroHostNotAllowedError",
     "AstroNotLoggedInError",
     "AstroPATAuth",
     "AstroPATError",
@@ -88,6 +90,10 @@ class AstroRefreshFailedError(AstroPATError):
 
 class AstroAuthConfigUnreachableError(AstroPATError):
     """Couldn't fetch the per-domain auth-config (network or non-200)."""
+
+
+class AstroHostNotAllowedError(AstroPATError):
+    """The request goes to a host that does not serve Astro deployments."""
 
 
 @dataclass
@@ -270,6 +276,20 @@ class AstroPATResolver:
             self._last_refresh_at = time.time()
             return new_bearer
 
+    def check_host(self, host: str) -> None:
+        """Raise unless ``host`` serves Astro deployments for this context.
+
+        The instance URL can come from a config file shared through a
+        repository, so the token is bound to Astro hosts rather than to it.
+        """
+        domain = self._domain or _read_yaml(_config_path()).get("context") or "astronomer.io"
+        if not _deployment_host_allowed(host, domain):
+            raise AstroHostNotAllowedError(
+                f"Not sending the Astro token for {domain!r} to {host!r}: astro_pat auth "
+                "only works with Astro deployment URLs. Use token or basic auth for "
+                "other hosts."
+            )
+
     def _fresh(self, cached: _CachedToken) -> bool:
         # Static tokens (eg ASTRO_API_TOKEN) never expire.
         if cached.static:
@@ -378,6 +398,7 @@ class AstroPATAuth(httpx.Auth):
         self._resolver = resolver
 
     def auth_flow(self, request):  # type: ignore[no-untyped-def]
+        self._resolver.check_host(request.url.host)
         token = self._resolver.get_token()
         request.headers["Authorization"] = f"Bearer {token}"
         response = yield request

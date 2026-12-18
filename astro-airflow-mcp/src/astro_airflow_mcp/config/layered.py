@@ -46,6 +46,10 @@ if TYPE_CHECKING:
     from astro_airflow_mcp.config.loader import ResolvedConfig
     from astro_airflow_mcp.config.models import AuthKind, Instance
 
+# Project config files are shared through the repository, so ${VAR} in them
+# reads only Airflow-related variables.
+PROJECT_ENV_PREFIXES = ("AIRFLOW_", "AF_")
+
 
 class LayeredConfig:
     """Façade over per-scope :class:`ConfigManager` instances."""
@@ -161,9 +165,10 @@ class LayeredConfig:
         name = instance_name or self.get_current_instance()
         if name is None:
             return None
-        for _, manager in self._scopes_in_priority_order():
+        for scope, manager in self._scopes_in_priority_order():
             if self._safe_load(manager).get_instance(name) is not None:
-                return manager.resolve_instance(name)
+                prefixes = None if scope == Scope.GLOBAL else PROJECT_ENV_PREFIXES
+                return manager.resolve_instance(name, prefixes)
         return None
 
     def find_instance(self, name: str) -> tuple[Instance, Scope, Path] | None:

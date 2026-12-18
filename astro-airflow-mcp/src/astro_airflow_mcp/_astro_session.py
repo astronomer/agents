@@ -116,6 +116,22 @@ def _auth_config_url(domain: str) -> str:
     return f"https://api.{domain}/{_AUTH_CONFIG_PATH}"
 
 
+def _deployment_host_allowed(host: str, domain: str) -> bool:
+    """Whether ``host`` serves Astro deployments for the ``domain`` context.
+
+    Deployments of ``astronomer.io`` live under ``*.astronomer.run``, and the
+    same holds for the dev and stage domains. PR previews share their parent
+    domain, as in ``_auth_config_url``.
+    """
+    if domain == "localhost":
+        return host in ("localhost", "127.0.0.1")
+    head, _, rest = domain.partition(".")
+    if head.startswith("pr") and rest:
+        domain = rest
+    deployments = domain.removesuffix(".io") + ".run"
+    return host == deployments or host.endswith("." + deployments)
+
+
 def _parse_expiry(ctx: dict[str, Any]) -> float:
     """Return token expiry as epoch seconds. 0 if unknown.
 

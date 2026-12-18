@@ -39,6 +39,7 @@ def version_callback(value: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     config: Annotated[
         str | None,
         typer.Option(
@@ -83,7 +84,7 @@ def main(
     init_context()
 
     # Track command invocation (async, non-blocking)
-    track_command()
+    track_command(ctx.command)
 
 
 @app.command()

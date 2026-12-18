@@ -551,6 +551,10 @@ current-instance: local
 
 Project-shared (`.astro/config.yaml`) is committed by default, so prefer `astro_pat` or `${VAR}` interpolation for credentials there. Put literal secrets in project-local (`.astro/config.local.yaml`, gitignored) instead.
 
+In project config files (`.astro/config.yaml` and `.astro/config.local.yaml`), `${VAR}` can only read variables whose names start with `AIRFLOW_` or `AF_`. The global config can read any variable.
+
+`astro_pat` auth works only with Astro deployment URLs (`*.astronomer.run`, or the matching domain of your `astro` context). Use token or basic auth for any other host.
+
 ### Configuration
 
 Configure connections via environment variables:
@@ -718,7 +722,7 @@ For open-source Airflow, the plugin inherits Airflow's native RBAC. A user with 
 
 ### Telemetry
 
-The `af` CLI collects anonymous usage telemetry to help improve the tool. Only the command name is collected (e.g., `dags list`), never the arguments or their values. No personally identifiable information is collected.
+The `af` CLI collects anonymous usage telemetry to help improve the tool. Only the command name is collected (e.g., `dags list`), never the arguments or their values. No personally identifiable information is collected. The MCP server sends one event per tool call, with the tool name and whether it succeeded.
 
 To opt out:
 
@@ -726,7 +730,7 @@ To opt out:
 af telemetry disable
 ```
 
-You can also disable telemetry by setting the `AF_TELEMETRY_DISABLED=1` environment variable.
+You can also disable telemetry by setting the `AF_TELEMETRY_DISABLED=1` environment variable. A setting saved with `af telemetry disable` also applies when `AF_CONFIG` or `--config` points at another file.
 
 ## Architecture
 

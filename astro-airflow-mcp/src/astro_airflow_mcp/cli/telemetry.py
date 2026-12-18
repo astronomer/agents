@@ -6,6 +6,8 @@ import os
 import platform
 import sys
 
+import click
+
 from astro_airflow_mcp.telemetry import (
     CLI_TELEMETRY_SOURCE as TELEMETRY_SOURCE,
 )
@@ -22,45 +24,42 @@ from astro_airflow_mcp.telemetry import (
 _tracked = False
 
 
-def _get_command_from_argv() -> str:
+def _get_command_from_argv(root: click.Command) -> str:
     """Extract the command path from sys.argv.
 
-    For 'af dags list --limit 10', returns 'dags list'.
-    Filters out options (args starting with -), their values, and
-    positional arguments that look like values (file paths, IDs, etc.)
-    rather than subcommands.
+    For 'af dags list --limit 10', returns 'dags list'. Only names of real
+    subcommands are kept: arguments and option values can hold passwords,
+    tokens or request bodies, so none of them are sent.
     """
-    args = sys.argv[1:]  # Skip the program name
+    command = root
     command_parts: list[str] = []
-    skip_next = False
-
+    args = iter(sys.argv[1:])
     for arg in args:
-        if skip_next:
-            skip_next = False
-            continue
-
         if arg.startswith("-"):
-            # Check if this option takes a value (e.g., --config FILE)
-            # Options with = are self-contained (--config=FILE)
-            if "=" not in arg and arg in ("--config", "-c"):
-                skip_next = True
+            if "=" not in arg and _option_takes_value(command, arg):
+                next(args, None)
             continue
-
-        # Skip positional values that aren't subcommands:
-        # file paths, UUIDs, or anything with path separators/dots
-        if "/" in arg or "\\" in arg or "." in arg:
-            continue
-
-        # This is a command/subcommand
+        if not isinstance(command, click.Group) or arg not in command.commands:
+            break
+        command = command.commands[arg]
         command_parts.append(arg)
 
     return " ".join(command_parts) if command_parts else "root"
 
 
-def track_command() -> None:
+def _option_takes_value(command: click.Command, opt: str) -> bool:
+    """Whether ``opt`` is an option of ``command`` that consumes the next argument."""
+    for param in command.params:
+        if isinstance(param, click.Option) and opt in (*param.opts, *param.secondary_opts):
+            return not param.is_flag and not param.count
+    return False
+
+
+def track_command(root: click.Command) -> None:
     """Track a CLI command invocation.
 
-    Uses sys.argv to determine the full command path.
+    Uses sys.argv, resolved against the ``root`` command tree, to determine
+    the full command path.
     Spawns a detached subprocess so the CLI exits immediately.
     This function is idempotent - it only tracks once per invocation.
     """
@@ -76,7 +75,7 @@ def track_command() -> None:
 
     # Gather data in main process
     anonymous_id = _get_anonymous_id()
-    command_path = _get_command_from_argv()
+    command_path = _get_command_from_argv(root)
     context, agent, ci_system = _detect_invocation_context()
 
     from astro_airflow_mcp import __version__

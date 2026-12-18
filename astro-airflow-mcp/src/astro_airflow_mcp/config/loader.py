@@ -307,11 +307,17 @@ class ConfigManager:
                 # auth tokens. Don't trust umask to do the right thing.
                 os.chmod(self.config_path, 0o600)
 
-    def resolve_instance(self, instance_name: str | None = None) -> ResolvedConfig | None:
+    def resolve_instance(
+        self,
+        instance_name: str | None = None,
+        allowed_env_prefixes: tuple[str, ...] | None = None,
+    ) -> ResolvedConfig | None:
         """Resolve an instance to usable configuration.
 
         Args:
             instance_name: Name of instance to resolve, or None for current instance
+            allowed_env_prefixes: When set, ``${VAR}`` may only read variables
+                whose names start with one of these prefixes
 
         Returns:
             ResolvedConfig with interpolated values, or None if no instance
@@ -332,7 +338,7 @@ class ConfigManager:
 
         # Interpolate environment variables in sensitive fields
         try:
-            resolved_ca_cert = interpolate_config_value(instance.ca_cert)
+            resolved_ca_cert = interpolate_config_value(instance.ca_cert, allowed_env_prefixes)
             if resolved_ca_cert and not Path(resolved_ca_cert).is_file():
                 raise ConfigError(
                     f"CA certificate file not found: {resolved_ca_cert} "
@@ -341,9 +347,9 @@ class ConfigManager:
             if instance.auth:
                 return ResolvedConfig(
                     url=instance.url,
-                    username=interpolate_config_value(instance.auth.username),
-                    password=interpolate_config_value(instance.auth.password),
-                    token=interpolate_config_value(instance.auth.token),
+                    username=interpolate_config_value(instance.auth.username, allowed_env_prefixes),
+                    password=interpolate_config_value(instance.auth.password, allowed_env_prefixes),
+                    token=interpolate_config_value(instance.auth.token, allowed_env_prefixes),
                     auth_kind=instance.auth.kind,
                     astro_context=instance.auth.context,
                     instance_name=name,

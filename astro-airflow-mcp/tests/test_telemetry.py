@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import typer
 
 from astro_airflow_mcp import telemetry as shared_telemetry
 from astro_airflow_mcp.cli import telemetry
+from astro_airflow_mcp.cli.main import app
 from astro_airflow_mcp.config import ConfigManager
 from astro_airflow_mcp.config.models import Telemetry
 
@@ -79,6 +82,15 @@ class TestIsTelemetryDisabled:
         with patch("astro_airflow_mcp.config.loader.ConfigManager") as mock_cm:
             mock_cm.return_value.load.return_value.telemetry = Telemetry(enabled=False)
             assert shared_telemetry._is_telemetry_disabled() is True
+
+    def test_default_config_opt_out_holds_under_af_config(self, tmp_path, monkeypatch):
+        """An opt-out in ~/.astro/config.yaml survives AF_CONFIG pointing elsewhere."""
+        monkeypatch.delenv("AF_TELEMETRY_DISABLED", raising=False)
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        (tmp_path / ".astro").mkdir()
+        (tmp_path / ".astro" / "config.yaml").write_text("telemetry:\n  enabled: false\n")
+        monkeypatch.setenv("AF_CONFIG", "/dev/null")
+        assert shared_telemetry._is_telemetry_disabled() is True
 
 
 class TestDetectInvocationContext:
@@ -265,40 +277,45 @@ class TestDetectInvocationContext:
 class TestGetCommandFromArgv:
     """Tests for _get_command_from_argv."""
 
+    @staticmethod
+    def command_from(*argv: str) -> str:
+        with patch.object(sys, "argv", ["af", *argv]):
+            return telemetry._get_command_from_argv(typer.main.get_command(app))
+
     def test_simple_command(self):
-        """Test extracts simple subcommand."""
-        with patch.object(sys, "argv", ["af", "dags", "list"]):
-            assert telemetry._get_command_from_argv() == "dags list"
+        assert self.command_from("dags", "list") == "dags list"
 
     def test_filters_flags(self):
-        """Test filters out flag-style arguments."""
-        with patch.object(sys, "argv", ["af", "dags", "list", "--verbose"]):
-            assert telemetry._get_command_from_argv() == "dags list"
+        assert self.command_from("dags", "list", "--verbose") == "dags list"
 
     def test_filters_config_option(self):
-        """Test filters --config and its value."""
-        with patch.object(sys, "argv", ["af", "--config", "/path", "dags", "list"]):
-            assert telemetry._get_command_from_argv() == "dags list"
+        assert self.command_from("--config", "/path", "dags", "list") == "dags list"
 
     def test_no_args_returns_root(self):
-        """Test returns 'root' when no subcommand given."""
-        with patch.object(sys, "argv", ["af"]):
-            assert telemetry._get_command_from_argv() == "root"
+        assert self.command_from() == "root"
 
     def test_option_with_equals(self):
-        """Test handles --option=value format."""
-        with patch.object(sys, "argv", ["af", "--config=/path", "dags", "list"]):
-            assert telemetry._get_command_from_argv() == "dags list"
+        assert self.command_from("--config=/path", "dags", "list") == "dags list"
 
     def test_filters_file_paths(self):
-        """Test filters out file path arguments."""
-        with patch.object(sys, "argv", ["af", "tests/integration/"]):
-            assert telemetry._get_command_from_argv() == "root"
+        assert self.command_from("tests/integration/") == "root"
 
-    def test_filters_dotted_args(self):
-        """Test filters out arguments containing dots (filenames, IDs)."""
-        with patch.object(sys, "argv", ["af", "dags", "trigger", "my_dag.v2"]):
-            assert telemetry._get_command_from_argv() == "dags trigger"
+    def test_drops_positional_arguments(self):
+        assert self.command_from("dags", "get", "payroll_dag") == "dags get"
+
+    def test_drops_option_values(self):
+        argv = (
+            "instance", "add", "prod", "--url", "https://airflow.example.com",
+            "--username", "admin", "--password", "Sup3rS3cret",
+        )  # fmt: skip
+        assert self.command_from(*argv) == "instance add"
+
+    def test_drops_api_fields_and_body(self):
+        argv = (
+            "api", "variables", "-X", "POST", "-F", "key=db_password",
+            "-f", "value=Hunter2", "--body", '{"value":"sk_live_abc"}',
+        )  # fmt: skip
+        assert self.command_from(*argv) == "api"
 
 
 class TestSend:
@@ -490,8 +507,8 @@ class TestTrackCommand:
             return_value=("interactive", None, None),
         )
 
-        telemetry.track_command()
-        telemetry.track_command()
+        telemetry.track_command(typer.main.get_command(app))
+        telemetry.track_command(typer.main.get_command(app))
 
         mock_send.assert_called_once()
 
@@ -500,7 +517,7 @@ class TestTrackCommand:
         mock_send = mocker.patch("astro_airflow_mcp.cli.telemetry._send")
         mocker.patch("astro_airflow_mcp.cli.telemetry._is_telemetry_disabled", return_value=True)
 
-        telemetry.track_command()
+        telemetry.track_command(typer.main.get_command(app))
 
         mock_send.assert_not_called()
 
@@ -520,7 +537,7 @@ class TestTrackCommand:
             return_value=("non-interactive", "claude-code", "github-actions"),
         )
 
-        telemetry.track_command()
+        telemetry.track_command(typer.main.get_command(app))
 
         mock_send.assert_called_once()
         api_url, body = mock_send.call_args[0]
@@ -548,7 +565,7 @@ class TestTrackCommand:
             return_value=("interactive", None, None),
         )
 
-        telemetry.track_command()
+        telemetry.track_command(typer.main.get_command(app))
 
         api_url = mock_send.call_args[0][0]
         assert api_url == "https://custom.example.com/telemetry"

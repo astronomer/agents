@@ -15,6 +15,7 @@ import yaml
 from astro_airflow_mcp.astro_pat import (
     EXPIRY_SKEW_SECONDS,
     AstroAuthConfigUnreachableError,
+    AstroHostNotAllowedError,
     AstroNotLoggedInError,
     AstroPATAuth,
     AstroPATResolver,
@@ -22,6 +23,7 @@ from astro_airflow_mcp.astro_pat import (
     _auth_config_url,
     _CachedToken,
     _context_key,
+    _deployment_host_allowed,
     _find_context,
     _parse_expiry,
 )
@@ -348,7 +350,7 @@ class TestPATAuthFlow:
             return httpx.Response(200, text="ok")
 
         with httpx.Client(transport=httpx.MockTransport(handler), auth=AstroPATAuth(resolver)) as c:
-            r = c.get("https://example.com/version")
+            r = c.get("https://org.astronomer.run/dep/version")
             assert r.status_code == 200
         assert recorded[0].headers["Authorization"] == "Bearer fresh-jwt"
 
@@ -375,10 +377,10 @@ class TestPATAuthFlow:
         )
         # Deployment: 401 the first request, 200 the retry.
         httpx_mock.add_response(
-            url="https://example.com/version", status_code=401, text="Not authorized"
+            url="https://org.astronomer.run/dep/version", status_code=401, text="Not authorized"
         )
         httpx_mock.add_response(
-            url="https://example.com/version", status_code=200, json={"version": "3.2.1"}
+            url="https://org.astronomer.run/dep/version", status_code=200, json={"version": "3.2.1"}
         )
 
         force_refresh_calls = {"n": 0}
@@ -392,7 +394,7 @@ class TestPATAuthFlow:
         resolver.get_token = counting_get_token  # type: ignore[method-assign]
 
         with httpx.Client(auth=AstroPATAuth(resolver)) as c:
-            r = c.get("https://example.com/version")
+            r = c.get("https://org.astronomer.run/dep/version")
             assert r.status_code == 200
 
         # Exactly one force-refresh: the auth_flow retried once after the 401.
@@ -416,11 +418,55 @@ class TestPATAuthFlow:
 
         transport = httpx.MockTransport(handler)
         with httpx.Client(transport=transport, auth=AstroPATAuth(resolver)) as c:
-            r = c.get("https://example.com/version")
+            r = c.get("https://org.astronomer.run/dep/version")
             assert r.status_code == 401
         # Only one request: refresh returned the same static token, so the
         # auth flow gave up rather than retrying.
         assert call_count["n"] == 1
+
+
+class TestDeploymentHostBinding:
+    @pytest.mark.parametrize(
+        ("host", "domain", "allowed"),
+        [
+            ("cl123.astronomer.run", "astronomer.io", True),
+            ("cl123.a6.astronomer.run", "astronomer.io", True),
+            ("cl123.astronomer-dev.run", "astronomer-dev.io", True),
+            ("cl123.astronomer-dev.run", "pr12345.astronomer-dev.io", True),
+            ("localhost", "localhost", True),
+            ("cl123.astronomer-dev.run", "astronomer.io", False),
+            ("other.example", "astronomer.io", False),
+            ("astronomer.run.other.example", "astronomer.io", False),
+            ("evilastronomer.run", "astronomer.io", False),
+        ],
+    )
+    def test_deployment_host_allowed(self, host, domain, allowed):
+        assert _deployment_host_allowed(host, domain) is allowed
+
+    def test_token_only_for_deployment_hosts(self, astro_home, fresh_token):
+        _write_config(astro_home, domain="astronomer.io", ctx=fresh_token)
+        recorded: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            recorded.append(request)
+            return httpx.Response(200, text="ok")
+
+        auth = AstroPATAuth(AstroPATResolver(env={}))
+        with (
+            httpx.Client(transport=httpx.MockTransport(handler), auth=auth) as c,
+            pytest.raises(AstroHostNotAllowedError),
+        ):
+            c.get("https://other.example/api/v2/version")
+        assert recorded == []
+
+    def test_api_token_only_for_deployment_hosts(self, astro_home):
+        auth = AstroPATAuth(AstroPATResolver(env={"ASTRO_API_TOKEN": "workspace-token"}))
+        transport = httpx.MockTransport(lambda _: httpx.Response(200))
+        with (
+            httpx.Client(transport=transport, auth=auth) as c,
+            pytest.raises(AstroHostNotAllowedError),
+        ):
+            c.get("https://other.example/api/v2/version")
 
 
 class TestCachedTokenStaticVsExpiring:
