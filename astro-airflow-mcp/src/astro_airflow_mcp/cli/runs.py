@@ -9,7 +9,7 @@ import typer
 from astro_airflow_mcp.cli.context import get_adapter
 from astro_airflow_mcp.cli.output import output_error, output_json, wrap_list_response
 from astro_airflow_mcp.constants import TERMINAL_DAG_RUN_STATES
-from astro_airflow_mcp.utils import extract_failed_tasks, summarize_task_instances
+from astro_airflow_mcp.utils import extract_failed_tasks, summarize_task_instances, wait_for_poll
 
 app = typer.Typer(help="DAG run management commands", no_args_is_help=True)
 
@@ -220,12 +220,12 @@ def trigger_dag_and_wait(
             return
 
         # Step 2: Poll for completion
-        start_time = time.time()
+        start_time = time.monotonic()
         current_state = trigger_data.get("state", "queued")
         result: dict[str, Any]
 
         while True:
-            elapsed = time.time() - start_time
+            elapsed = wait_for_poll(start_time, timeout, poll_interval)
 
             # Check timeout
             if elapsed >= timeout:
@@ -235,16 +235,17 @@ def trigger_dag_and_wait(
                     "state": current_state,
                     "timed_out": True,
                     "elapsed_seconds": round(elapsed, 2),
-                    "message": f"Timed out after {timeout} seconds. DAG run is still {current_state}.",
+                    "message": f"Timed out after {timeout} seconds. Last observed state: {current_state}.",
                 }
                 output_json(result)
                 return
 
-            # Wait before polling
-            time.sleep(poll_interval)
-
             # Get current status
             status_data = adapter.get_dag_run(dag_id=dag_id, dag_run_id=dag_run_id)
+            elapsed = time.monotonic() - start_time
+            if elapsed >= timeout:
+                continue
+
             current_state = status_data.get("state", current_state)
 
             # Check if we've reached a terminal state
@@ -252,7 +253,7 @@ def trigger_dag_and_wait(
                 result = {
                     "dag_run": status_data,
                     "timed_out": False,
-                    "elapsed_seconds": round(time.time() - start_time, 2),
+                    "elapsed_seconds": round(elapsed, 2),
                 }
 
                 # Fetch failed task details if not successful

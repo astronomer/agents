@@ -12,7 +12,7 @@ from astro_airflow_mcp.server import (
 )
 from astro_airflow_mcp.tool_annotations import read_only, write
 from astro_airflow_mcp.tool_errors import error_payload, tool_error
-from astro_airflow_mcp.utils import extract_failed_tasks
+from astro_airflow_mcp.utils import extract_failed_tasks, wait_for_poll
 
 
 def _list_dag_runs_impl(
@@ -172,11 +172,11 @@ def _trigger_dag_and_wait_impl(
         )
 
     # Step 2: Poll for completion
-    start_time = time.time()
+    start_time = time.monotonic()
     current_state = trigger_data.get("state", "queued")
 
     while True:
-        elapsed = time.time() - start_time
+        elapsed = wait_for_poll(start_time, timeout, poll_interval)
 
         # Check timeout
         if elapsed >= timeout:
@@ -186,12 +186,9 @@ def _trigger_dag_and_wait_impl(
                 "state": current_state,
                 "timed_out": True,
                 "elapsed_seconds": round(elapsed, 2),
-                "message": f"Timed out after {timeout} seconds. DAG run is still {current_state}.",
+                "message": f"Timed out after {timeout} seconds. Last observed state: {current_state}.",
             }
             return json.dumps(result, indent=2)
-
-        # Wait before polling
-        time.sleep(poll_interval)
 
         # Get current status
         status_response = _get_dag_run_impl(
@@ -205,6 +202,10 @@ def _trigger_dag_and_wait_impl(
             # If we can't parse, continue polling
             continue
 
+        elapsed = time.monotonic() - start_time
+        if elapsed >= timeout:
+            continue
+
         current_state = status_data.get("state", current_state)
 
         # Check if we've reached a terminal state
@@ -212,7 +213,7 @@ def _trigger_dag_and_wait_impl(
             result = {
                 "dag_run": status_data,
                 "timed_out": False,
-                "elapsed_seconds": round(time.time() - start_time, 2),
+                "elapsed_seconds": round(elapsed, 2),
             }
 
             # Fetch failed task details if not successful
