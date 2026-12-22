@@ -1,10 +1,19 @@
 """Shared utility functions for CLI and MCP server."""
 
+import time
 from collections import Counter
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from astro_airflow_mcp.constants import DEFAULT_LIMIT, FAILED_TASK_STATES
+
+
+def wait_for_poll(start_time: float, timeout: float, poll_interval: float) -> float:
+    """Sleep up to the polling deadline and return elapsed time before the next request."""
+    remaining = timeout - (time.monotonic() - start_time)
+    if remaining > 0:
+        time.sleep(min(poll_interval, remaining))
+    return time.monotonic() - start_time
 
 
 def normalize_airflow_url(url: str) -> str:

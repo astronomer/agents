@@ -239,6 +239,12 @@ then other states. `task_instances_returned` and `task_instances_truncated`
 describe that sample. Missing or null states count as `unknown`. Use `get_task_logs`
 with the reported `task_id`, `try_number`, and `map_index` to investigate a failure.
 
+For `trigger_dag_and_wait` and `af runs trigger-wait`, the timeout starts after
+the trigger returns. If the next poll would fall at or after the deadline,
+the wait ends at the deadline with the last state observed before it. An
+in-flight status request can finish later, but its response cannot turn a
+timeout into a successful wait. Timing out does not cancel the DAG run.
+
 Failed-task retrieval for `trigger_dag_and_wait` and `af runs trigger-wait` also
 uses pagination. Retrieval errors, invalid totals, duplicate task instances, or
 the 1,000-page safety limit produce an explicit error instead of a partial failure
