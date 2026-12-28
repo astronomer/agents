@@ -58,6 +58,11 @@ def substitute_env_vars(value: Any) -> tuple[Any, str | None]:
     return value, None
 
 
+def _print_literal(text: str) -> str:
+    """Emit a Python print() statement for a static string literal safely."""
+    return f"print({text!r})"
+
+
 # --- Registry ---
 
 _CONNECTOR_REGISTRY: dict[str, type[DatabaseConnector]] = {}
@@ -239,7 +244,9 @@ import os""")
             lines.append(f"    database={self.databases[0]!r},")
         if self.query_tag:
             lines.append(f"    session_parameters={{'QUERY_TAG': {self.query_tag!r}}},")
-        lines.append(f"    client_session_keep_alive={self.client_session_keep_alive},")
+        lines.append(
+            f"    client_session_keep_alive={self.client_session_keep_alive!r},"
+        )
         lines.append(")")
         sections.append("\n".join(lines))
 
@@ -256,13 +263,13 @@ import os""")
             'print(f"   User: {_conn.user}")',
         ]
         if self.warehouse:
-            status_lines.append(f'print(f"   Warehouse: {self.warehouse}")')
+            status_lines.append(_print_literal(f"   Warehouse: {self.warehouse}"))
         if self.role:
-            status_lines.append(f'print(f"   Role: {self.role}")')
+            status_lines.append(_print_literal(f"   Role: {self.role}"))
         if self.databases:
-            status_lines.append(f'print(f"   Database: {self.databases[0]}")')
+            status_lines.append(_print_literal(f"   Database: {self.databases[0]}"))
         if self.query_tag:
-            status_lines.append(f'print(f"   Query Tag: {self.query_tag}")')
+            status_lines.append(_print_literal(f"   Query Tag: {self.query_tag}"))
         status_lines.append(
             'print("\\nAvailable: run_sql(query) -> polars, run_sql_pandas(query) -> pandas, run_sql_many([q1, q2]) -> [polars, ...]")'
         )
@@ -332,7 +339,7 @@ class PostgresConnector(DatabaseConnector):
         # open one connection per worker thread for real concurrency.
         lines = ["    return psycopg.connect("]
         lines.append(f"        host={self.host!r},")
-        lines.append(f"        port={self.port},")
+        lines.append(f"        port={self.port!r},")
         lines.append(f"        user={self.user!r},")
         if self.password_env_var:
             lines.append(f"        password=os.environ.get({self.password_env_var!r}),")
@@ -351,12 +358,14 @@ class PostgresConnector(DatabaseConnector):
 
         status_lines = [
             'print("PostgreSQL connection established")',
-            f'print("   Host: {self.host}:{self.port}")',
-            f'print("   User: {self.user}")',
-            f'print("   Database: {self.database}")',
+            _print_literal(f"   Host: {self.host}:{self.port}"),
+            _print_literal(f"   User: {self.user}"),
+            _print_literal(f"   Database: {self.database}"),
         ]
         if self.application_name:
-            status_lines.append(f'print("   Application: {self.application_name}")')
+            status_lines.append(
+                _print_literal(f"   Application: {self.application_name}")
+            )
         status_lines += [
             'print("\\nAvailable: run_sql(query) -> polars, run_sql_pandas(query) -> pandas, run_sql_many([q1, q2]) -> [polars, ...]")',
         ]
@@ -516,13 +525,13 @@ _client = bigquery.Client(project={self.project!r}, credentials=_credentials)"""
 
         status_lines = [
             'print("BigQuery client initialized")',
-            f'print(f"   Project: {self.project}")',
+            _print_literal(f"   Project: {self.project}"),
         ]
         if self.location:
-            status_lines.append(f'print(f"   Location: {self.location}")')
-        status_lines.append(f'print("   Auth: {auth_type}")')
+            status_lines.append(_print_literal(f"   Location: {self.location}"))
+        status_lines.append(_print_literal(f"   Auth: {auth_type}"))
         if self.labels:
-            status_lines.append(f'print(f"   Labels: {self.labels!r}")')
+            status_lines.append(_print_literal(f"   Labels: {self.labels!r}"))
         status_lines.append(
             'print("\\nAvailable: run_sql(query) -> polars, run_sql_pandas(query) -> pandas, run_sql_many([q1, q2]) -> [polars, ...]")'
         )
@@ -731,6 +740,13 @@ class SQLAlchemyConnector(DatabaseConnector):
         )
 
         databases_str = ", ".join(self.databases)
+        status_lines = "\n".join(
+            [
+                _print_literal(f"{db_type} connection established (via SQLAlchemy)"),
+                _print_literal(f"   Database(s): {databases_str}"),
+                'print("\\nAvailable: run_sql(query) -> polars, run_sql_pandas(query) -> pandas, run_sql_many([q1, q2]) -> [polars, ...]")',
+            ]
+        )
 
         return f'''from sqlalchemy import create_engine, text
 from concurrent.futures import ThreadPoolExecutor
@@ -739,7 +755,7 @@ import pandas as pd
 import os
 import atexit
 
-_engine = create_engine({url_code}, pool_size={self.pool_size}, echo={self.echo}{f", connect_args={self.connect_args!r}" if self.connect_args else ""})
+_engine = create_engine({url_code}, pool_size={self.pool_size!r}, echo={self.echo!r}{f", connect_args={self.connect_args!r}" if self.connect_args else ""})
 _conn = _engine.connect()
 atexit.register(lambda: (_conn.close(), _engine.dispose()))
 
@@ -783,7 +799,7 @@ def run_sql_many(queries, limit: int = 100):
             rows = result.fetchall()
             df = pl.DataFrame(rows, schema=columns, orient="row")
             return df.head(limit) if limit > 0 and len(df) > limit else df
-    ex = ThreadPoolExecutor(max_workers=min(len(queries), {self.pool_size}) or 1)
+    ex = ThreadPoolExecutor(max_workers=min(len(queries), {self.pool_size!r}) or 1)
     try:
         futures = [ex.submit(_one, q) for q in queries]
         return [f.result() for f in futures]
@@ -792,9 +808,7 @@ def run_sql_many(queries, limit: int = 100):
         # interrupted; cancel anything still queued so the kernel frees up fast.
         ex.shutdown(wait=False, cancel_futures=True)
 
-print("{db_type} connection established (via SQLAlchemy)")
-print(f"   Database(s): {databases_str}")
-print("\\nAvailable: run_sql(query) -> polars, run_sql_pandas(query) -> pandas, run_sql_many([q1, q2]) -> [polars, ...]")'''
+{status_lines}'''
 
 
 __all__ = [
