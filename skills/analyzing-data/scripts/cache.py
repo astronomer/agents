@@ -7,6 +7,7 @@ Cache files are stored at ~/.astro/ai/cache/:
 """
 
 import json
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -75,8 +76,13 @@ def lookup_pattern(question: str) -> list[dict]:
     matches = []
     for name, pattern in patterns.items():
         for qtype in pattern.get("question_types", []):
-            keywords = qtype.lower().replace("x", "").split()
-            if all(kw in question_lower for kw in keywords if len(kw) > 2):
+            cleaned = re.sub(r"(?<![\w-])x(?![\w-])", "", qtype.lower())
+            keywords = [
+                kw
+                for token in cleaned.split()
+                if len(kw := token.strip(".,?!:;()[]<>\"'")) > 2
+            ]
+            if keywords and all(kw in question_lower for kw in keywords):
                 matches.append({"name": name, **pattern})
                 break
     return sorted(matches, key=lambda p: p.get("success_count", 0), reverse=True)
@@ -284,8 +290,6 @@ def load_concepts_from_warehouse_md(path: Path | None = None) -> int:
     Returns:
         Number of concepts loaded into cache.
     """
-    import re
-
     # Find warehouse.md if not provided
     if path is None:
         locations = [
