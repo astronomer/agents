@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 
 from astro_airflow_mcp.adapters.base import AirflowAdapter, NotFoundError
-from astro_airflow_mcp.utils import normalize_airflow_url
+from astro_airflow_mcp.utils import normalize_airflow_url, quote_path_segment
 
 
 class AirflowV3Adapter(AirflowAdapter):
@@ -101,14 +101,14 @@ class AirflowV3Adapter(AirflowAdapter):
 
     def get_dag(self, dag_id: str) -> dict[str, Any]:
         """Get details of a specific DAG."""
-        return self._call(f"dags/{dag_id}")
+        return self._call(f"dags/{quote_path_segment(dag_id)}")
 
     def get_dag_source(self, dag_id: str) -> dict[str, Any]:
         """Get source code of a DAG.
 
         Note: Airflow 3 directly uses dag_id for source lookup.
         """
-        return self._call(f"dagSources/{dag_id}")
+        return self._call(f"dagSources/{quote_path_segment(dag_id)}")
 
     def pause_dag(self, dag_id: str) -> dict[str, Any]:
         """Pause a DAG to prevent new runs from being scheduled.
@@ -119,7 +119,7 @@ class AirflowV3Adapter(AirflowAdapter):
         Returns:
             Updated DAG details with is_paused=True
         """
-        return self._patch(f"dags/{dag_id}", json_data={"is_paused": True})
+        return self._patch(f"dags/{quote_path_segment(dag_id)}", json_data={"is_paused": True})
 
     def unpause_dag(self, dag_id: str) -> dict[str, Any]:
         """Unpause a DAG to allow new runs to be scheduled.
@@ -130,7 +130,7 @@ class AirflowV3Adapter(AirflowAdapter):
         Returns:
             Updated DAG details with is_paused=False
         """
-        return self._patch(f"dags/{dag_id}", json_data={"is_paused": False})
+        return self._patch(f"dags/{quote_path_segment(dag_id)}", json_data={"is_paused": False})
 
     def list_dag_runs(
         self, dag_id: str | None = None, limit: int = 100, offset: int = 0, **kwargs: Any
@@ -143,7 +143,7 @@ class AirflowV3Adapter(AirflowAdapter):
             offset: Offset for pagination
             **kwargs: Additional filters (e.g., state, start_date_gte)
         """
-        dag_id_param = dag_id if dag_id else "~"
+        dag_id_param = quote_path_segment(dag_id) if dag_id else "~"
         return self._call(
             f"dags/{dag_id_param}/dagRuns",
             params={"limit": limit, "offset": offset},
@@ -152,7 +152,9 @@ class AirflowV3Adapter(AirflowAdapter):
 
     def get_dag_run(self, dag_id: str, dag_run_id: str) -> dict[str, Any]:
         """Get details of a specific DAG run."""
-        return self._call(f"dags/{dag_id}/dagRuns/{dag_run_id}")
+        return self._call(
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+        )
 
     def trigger_dag_run(
         self, dag_id: str, logical_date: str | None = None, conf: dict[str, Any] | None = None
@@ -171,19 +173,22 @@ class AirflowV3Adapter(AirflowAdapter):
         if conf:
             json_body["conf"] = conf
 
-        return self._post(f"dags/{dag_id}/dagRuns", json_data=json_body)
+        return self._post(f"dags/{quote_path_segment(dag_id)}/dagRuns", json_data=json_body)
 
     def list_tasks(self, dag_id: str) -> dict[str, Any]:
         """List all tasks in a DAG."""
-        return self._call(f"dags/{dag_id}/tasks")
+        return self._call(f"dags/{quote_path_segment(dag_id)}/tasks")
 
     def get_task(self, dag_id: str, task_id: str) -> dict[str, Any]:
         """Get details of a specific task."""
-        return self._call(f"dags/{dag_id}/tasks/{task_id}")
+        return self._call(f"dags/{quote_path_segment(dag_id)}/tasks/{quote_path_segment(task_id)}")
 
     def get_task_instance(self, dag_id: str, dag_run_id: str, task_id: str) -> dict[str, Any]:
         """Get details of a task instance."""
-        return self._call(f"dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances/{task_id}")
+        return self._call(
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+            f"/taskInstances/{quote_path_segment(task_id)}"
+        )
 
     def list_assets(self, limit: int = 100, offset: int = 0, **kwargs: Any) -> dict[str, Any]:
         """List assets (renamed from 'datasets' in Airflow 3)."""
@@ -242,7 +247,10 @@ class AirflowV3Adapter(AirflowAdapter):
         - 'asset_uri' -> 'uri'
         """
         try:
-            data = self._call(f"dags/{dag_id}/dagRuns/{dag_run_id}/upstreamAssetEvents")
+            data = self._call(
+                f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+                "/upstreamAssetEvents"
+            )
 
             # Normalize field names
             if "asset_events" in data:
@@ -263,7 +271,7 @@ class AirflowV3Adapter(AirflowAdapter):
 
     def get_variable(self, variable_key: str) -> dict[str, Any]:
         """Get a specific variable."""
-        return self._call(f"variables/{variable_key}")
+        return self._call(f"variables/{quote_path_segment(variable_key)}")
 
     def list_connections(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """List Airflow connections (passwords filtered)."""
@@ -276,7 +284,7 @@ class AirflowV3Adapter(AirflowAdapter):
 
     def get_pool(self, pool_name: str) -> dict[str, Any]:
         """Get details of a specific pool."""
-        return self._call(f"pools/{pool_name}")
+        return self._call(f"pools/{quote_path_segment(pool_name)}")
 
     def get_dag_stats(self, dag_ids: list[str] | None = None) -> dict[str, Any]:
         """Get DAG run statistics by state.
@@ -373,13 +381,17 @@ class AirflowV3Adapter(AirflowAdapter):
 
         Available in Airflow 3.0+.
         """
+        endpoint = (
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+            "/taskInstances"
+        )
         try:
             return self._call(
-                f"dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances",
+                endpoint,
                 params={"limit": limit, "offset": offset},
             )
         except NotFoundError:
-            return self._handle_not_found(f"dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances")
+            return self._handle_not_found(endpoint)
 
     def get_task_logs(
         self,
@@ -402,7 +414,10 @@ class AirflowV3Adapter(AirflowAdapter):
 
         Available in Airflow 3.0+.
         """
-        endpoint = f"dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances/{task_id}/logs/{try_number}"
+        endpoint = (
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+            f"/taskInstances/{quote_path_segment(task_id)}/logs/{quote_path_segment(str(try_number))}"
+        )
         params: dict[str, Any] = {"full_content": full_content}
         if map_index != -1:
             params["map_index"] = map_index
@@ -424,7 +439,9 @@ class AirflowV3Adapter(AirflowAdapter):
         Returns:
             Empty dict on success (HTTP 204)
         """
-        return self._delete(f"dags/{dag_id}/dagRuns/{dag_run_id}")
+        return self._delete(
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}"
+        )
 
     def clear_dag_run(
         self,
@@ -445,7 +462,10 @@ class AirflowV3Adapter(AirflowAdapter):
         json_body: dict[str, Any] = {
             "dry_run": dry_run,
         }
-        return self._post(f"dags/{dag_id}/dagRuns/{dag_run_id}/clear", json_data=json_body)
+        return self._post(
+            f"dags/{quote_path_segment(dag_id)}/dagRuns/{quote_path_segment(dag_run_id)}/clear",
+            json_data=json_body,
+        )
 
     def clear_task_instances(
         self,
@@ -486,7 +506,9 @@ class AirflowV3Adapter(AirflowAdapter):
         }
 
         try:
-            return self._post(f"dags/{dag_id}/clearTaskInstances", json_data=json_body)
+            return self._post(
+                f"dags/{quote_path_segment(dag_id)}/clearTaskInstances", json_data=json_body
+            )
         except NotFoundError:
             return self._handle_not_found(
                 "clearTaskInstances",
