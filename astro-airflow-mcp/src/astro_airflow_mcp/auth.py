@@ -102,9 +102,12 @@ class TokenManager:
             return True
         if self._token_fetched_at is None:
             return True
-        # Refresh if we're within the buffer time of expiry
+        # Refresh if we're within the buffer time of expiry; clamp the buffer
+        # for short-lived tokens (expires_in <= TOKEN_REFRESH_BUFFER_SECONDS)
+        # so they are not refetched on every call.
         elapsed = time.time() - self._token_fetched_at
-        return elapsed >= (self._token_lifetime_seconds - TOKEN_REFRESH_BUFFER_SECONDS)
+        effective_buffer = min(TOKEN_REFRESH_BUFFER_SECONDS, self._token_lifetime_seconds / 2)
+        return elapsed >= (self._token_lifetime_seconds - effective_buffer)
 
     def _fetch_token(self) -> None:
         """Fetch new token from /auth/token endpoint.
@@ -136,6 +139,7 @@ class TokenManager:
             if response.status_code == 404:
                 self._token_endpoint_available = False
                 self._token = None
+                self._token_fetched_at = None
                 # Default to admin:admin for Airflow 2.x if no credentials provided
                 if not self.username and not self.password:
                     logger.info(
@@ -156,18 +160,23 @@ class TokenManager:
 
             # Extract token from response
             # Airflow returns {"access_token": "...", "token_type": "bearer"}
-            if "access_token" in data:
+            if isinstance(data, dict) and "access_token" in data:
                 self._token = data["access_token"]
                 self._token_fetched_at = time.time()
                 self._token_endpoint_available = True
-                # Use expires_in if provided, otherwise keep default
-                if "expires_in" in data:
-                    self._token_lifetime_seconds = float(data["expires_in"])
+                # Use expires_in if provided and valid, otherwise keep default
+                if data.get("expires_in") is not None:
+                    try:
+                        self._token_lifetime_seconds = float(data["expires_in"])
+                    except (TypeError, ValueError):
+                        logger.warning("Ignoring non-numeric expires_in: %r", data["expires_in"])
                 logger.info("Successfully fetched Airflow API token")
             else:
                 logger.warning("Unexpected token response format: %s", data)
                 self._token = None
+                self._token_fetched_at = None
 
-        except httpx.RequestError as e:
+        except (httpx.HTTPError, ValueError) as e:
             logger.warning("Failed to fetch token from %s: %s", token_url, e)
             self._token = None
+            self._token_fetched_at = None
