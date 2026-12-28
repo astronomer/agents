@@ -1222,3 +1222,107 @@ class TestSnowflakeRunSqlManyCursors:
             run_sql_many(["q0", "q1", "q2"])
         assert len(cursors) == 2  # third was never created
         assert all(c.closed for c in cursors), [c.closed for c in cursors]
+
+
+class TestPreludeStatusEscaping:
+    """Status output in generated preludes must execute safely without format/injection errors."""
+
+    @staticmethod
+    def _exec_status_prints(
+        prelude: str, capsys, extra_globals: dict | None = None
+    ) -> str:
+        """Compile full prelude and execute its top-level print() statements."""
+        import ast
+
+        tree = ast.parse(prelude, mode="exec")
+        compile(tree, "<prelude>", "exec")
+        print_nodes: list[ast.stmt] = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "print"
+        ]
+        assert print_nodes, "Expected status print() statements in prelude"
+        print_module = ast.Module(body=print_nodes, type_ignores=[])
+        ast.fix_missing_locations(print_module)
+        ns = dict(extra_globals or {})
+        exec(compile(print_module, "<prelude-prints>", "exec"), ns)
+        return capsys.readouterr().out
+
+    def test_bigquery_labels_status_executes_without_value_error(self, capsys):
+        conn = BigQueryConnector(
+            project="my-project",
+            location="US",
+            databases=["my-project"],
+            labels={"team": "data-eng", "env": "prod"},
+        )
+        conn.validate("bq")
+        out = self._exec_status_prints(conn.to_python_prelude(), capsys)
+        assert "Project: my-project" in out
+        assert "Location: US" in out
+        assert "Labels: {'team': 'data-eng', 'env': 'prod'}" in out
+
+    def test_bigquery_special_chars_not_evaluated(self, capsys):
+        conn = BigQueryConnector(
+            project='proj-{1+1}-"x"',
+            location="US\\n{2+2}",
+            databases=["p"],
+        )
+        out = self._exec_status_prints(conn.to_python_prelude(), capsys)
+        assert 'Project: proj-{1+1}-"x"' in out
+        assert "Location: US\\n{2+2}" in out
+
+    def test_snowflake_json_and_expression_query_tag_literal(self, capsys):
+        from types import SimpleNamespace
+
+        json_tag = '{"team": "data", "tool": "astro"}'
+        conn = SnowflakeConnector(
+            account="acct",
+            user="usr",
+            password="pw",
+            warehouse='WH"{1+1}',
+            role="ROLE\nprint('INJECTED')",
+            databases=["DB{2+2}"],
+            query_tag=json_tag,
+        )
+        conn.validate("sf")
+        out = self._exec_status_prints(
+            conn.to_python_prelude(),
+            capsys,
+            extra_globals={"_conn": SimpleNamespace(account="acct", user="usr")},
+        )
+        assert f"Query Tag: {json_tag}" in out
+        assert 'Warehouse: WH"{1+1}' in out
+        assert "Database: DB{2+2}" in out
+        assert "print('INJECTED')" in out
+        assert "\nINJECTED\n" not in out
+
+    def test_postgres_quotes_and_braces_not_injected(self, capsys):
+        conn = PostgresConnector(
+            host='db.local"{1+1}',
+            port=5432,
+            user='u"1',
+            database='d\\n"2',
+            databases=['d\\n"2'],
+            application_name='astro" + str(1+1) + "',
+        )
+        out = self._exec_status_prints(conn.to_python_prelude(), capsys)
+        assert 'Host: db.local"{1+1}:5432' in out
+        assert 'Application: astro" + str(1+1) + "' in out
+        assert "Application: astro2" not in out
+
+    def test_sqlalchemy_databases_braces_and_quotes_execute_safely(self, capsys):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "test.db"
+            conn = SQLAlchemyConnector(
+                url=f"sqlite:///{db_path}",
+                databases=["db{1+1}", 'db"quoted'],
+            )
+            conn.validate("sqla")
+            local_vars: dict = {}
+            exec(conn.to_python_prelude(), local_vars)
+            out = capsys.readouterr().out
+            assert 'Database(s): db{1+1}, db"quoted' in out
+            assert "db2" not in out
