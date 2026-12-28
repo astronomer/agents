@@ -69,6 +69,29 @@ def parse_field(field: str, raw: bool = False) -> tuple[str, Any]:
     return key, parse_field_value(value)
 
 
+def _merge_fields(
+    typed_fields: list[str] | None,
+    raw_fields: list[str] | None,
+) -> dict[str, Any]:
+    """Parse ``-F``/``-f`` options into a dict, preserving repeated keys as lists.
+
+    Single-occurrence keys collapse to scalar values, while repeated keys are
+    preserved as lists so ``httpx`` serializes them as repeated query parameters
+    (e.g. ``?try_number=2&try_number=3``) and JSON request bodies serialize them
+    as arrays.
+    """
+    grouped: dict[str, list[Any]] = {}
+    if typed_fields:
+        for item in typed_fields:
+            key, value = parse_field(item, raw=False)
+            grouped.setdefault(key, []).append(value)
+    if raw_fields:
+        for item in raw_fields:
+            key, value = parse_field(item, raw=True)
+            grouped.setdefault(key, []).append(value)
+    return {k: v[0] if len(v) == 1 else v for k, v in grouped.items()}
+
+
 def format_output(
     result: dict[str, Any],
     include_headers: bool = False,
@@ -165,7 +188,10 @@ def api_command(
         typer.Option(
             "--field",
             "-F",
-            help="Typed field in key=value format. Auto-converts numbers, booleans, null. Repeatable.",
+            help=(
+                "Typed field in key=value format. Auto-converts numbers, booleans, null. "
+                "Repeat the same key for array/repeated query parameters."
+            ),
         ),
     ] = None,
     raw_field: Annotated[
@@ -173,7 +199,10 @@ def api_command(
         typer.Option(
             "--raw-field",
             "-f",
-            help="Raw string field in key=value format. No type conversion. Repeatable.",
+            help=(
+                "Raw string field in key=value format. No type conversion. "
+                "Repeat the same key for array/repeated query parameters."
+            ),
         ),
     ] = None,
     header: Annotated[
@@ -227,8 +256,9 @@ def api_command(
         # Get specific DAG
         af api dags/my_dag
 
-        # List DAGs with query parameters
+        # List DAGs with query parameters (repeat a key for array params)
         af api dags -F limit=10 -F only_active=true
+        af api dags/~/dagRuns/~/taskInstances -f state=failed -f state=up_for_retry -F try_number=2 -F try_number=3
 
         # Create a variable
         af api variables -X POST -F key=my_var -f value="my value"
@@ -265,24 +295,12 @@ def api_command(
         output_error(f"Invalid method '{method}'. Must be one of: {', '.join(valid_methods)}")
         return
 
-    # Parse fields
-    fields: dict[str, Any] = {}
-    if field:
-        for f in field:
-            try:
-                key, value = parse_field(f, raw=False)
-                fields[key] = value
-            except typer.BadParameter as e:
-                output_error(str(e))
-                return
-    if raw_field:
-        for f in raw_field:
-            try:
-                key, value = parse_field(f, raw=True)
-                fields[key] = value
-            except typer.BadParameter as e:
-                output_error(str(e))
-                return
+    # Parse fields (repeated keys become lists for array query params / JSON arrays)
+    try:
+        fields = _merge_fields(field, raw_field)
+    except typer.BadParameter as e:
+        output_error(str(e))
+        return
 
     # Parse headers
     headers: dict[str, str] = {}
@@ -299,12 +317,14 @@ def api_command(
     json_data: dict[str, Any] | None = None
 
     if body:
-        # Explicit body takes precedence
+        # Explicit body supplies JSON payload; any -F/-f fields become query params
         try:
             json_data = json.loads(body)
         except json.JSONDecodeError as e:
             output_error(f"Invalid JSON body: {e}")
             return
+        if fields:
+            params = fields
     elif fields:
         if method_upper == "GET":
             # For GET, fields become query parameters

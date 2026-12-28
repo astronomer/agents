@@ -2,8 +2,9 @@
 
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import httpx
 
@@ -239,7 +240,7 @@ class AirflowAdapter(ABC):
         self,
         method: str,
         endpoint: str,
-        params: dict[str, Any] | None = None,
+        params: dict[str, Any] | Sequence[tuple[str, Any]] | None = None,
         json_data: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         raw_endpoint: bool = False,
@@ -285,11 +286,30 @@ class AirflowAdapter(ABC):
         else:
             url = f"{self.airflow_url}{self.api_base_path}/{endpoint}"
 
+        # Preserve any inline query parameters on endpoint when params is also
+        # provided (httpx replaces a URL's existing query string whenever params
+        # is non-None).
+        request_params: Any = params
+        if params is not None:
+            parts = urlsplit(url)
+            if parts.query:
+                merged: list[tuple[str, Any]] = list(parse_qsl(parts.query, keep_blank_values=True))
+                if isinstance(params, dict):
+                    for key, value in params.items():
+                        if isinstance(value, (list, tuple)):
+                            merged.extend((key, item) for item in value)
+                        else:
+                            merged.append((key, value))
+                else:
+                    merged.extend(params)
+                url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", parts.fragment))
+                request_params = merged
+
         with httpx.Client(timeout=30.0, verify=self._verify) as client:
             response = client.request(
                 method=method.upper(),
                 url=url,
-                params=params,
+                params=request_params,
                 json=json_data,
                 headers=all_headers,
                 auth=auth,

@@ -276,6 +276,62 @@ class TestRawRequest:
         assert result["status_code"] == 204
         assert result["body"] is None
 
+    def test_raw_request_serializes_repeated_list_params_on_wire(self, mocker):
+        """List values in params must serialize as repeated query params on the wire."""
+        import httpx
+
+        captured_urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured_urls.append(str(request.url))
+            return httpx.Response(200, json={"task_instances": []})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = AirflowV3Adapter("http://localhost:8080", "3.1.0")
+        adapter.raw_request(
+            "GET",
+            "dags/~/dagRuns/~/taskInstances",
+            params={"state": ["failed", "up_for_retry"], "try_number": [2, 3], "limit": 50},
+        )
+
+        assert captured_urls == [
+            "http://localhost:8080/api/v2/dags/~/dagRuns/~/taskInstances"
+            "?state=failed&state=up_for_retry&try_number=2&try_number=3&limit=50"
+        ]
+
+    def test_raw_request_preserves_inline_query_params_when_params_also_passed(self, mocker):
+        """Inline query params in endpoint must be merged with params instead of wiped."""
+        import httpx
+
+        captured_urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured_urls.append(str(request.url))
+            return httpx.Response(200, json={"task_instances": []})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = AirflowV3Adapter("http://localhost:8080", "3.1.0")
+        adapter.raw_request(
+            "GET",
+            "dags/~/dagRuns/~/taskInstances?state=failed&state=up_for_retry",
+            params={"limit": 50, "try_number": [2, 3]},
+        )
+
+        assert captured_urls == [
+            "http://localhost:8080/api/v2/dags/~/dagRuns/~/taskInstances"
+            "?state=failed&state=up_for_retry&limit=50&try_number=2&try_number=3"
+        ]
+
 
 class TestApiCommand:
     """Tests for af api CLI command."""
@@ -379,6 +435,121 @@ class TestApiCommand:
         assert result.exit_code == 0
         call_kwargs = mock_adapter.raw_request.call_args[1]
         assert call_kwargs["params"] == {"limit": 10, "only_active": True}
+
+    def test_api_get_with_repeated_query_params(self, mocker):
+        """Repeated -F / -f keys become lists for array query parameters."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.raw_request.return_value = {
+            "status_code": 200,
+            "headers": {},
+            "body": {"task_instances": []},
+        }
+        mocker.patch("astro_airflow_mcp.cli.api.get_adapter", return_value=mock_adapter)
+
+        result = runner.invoke(
+            app,
+            [
+                "api",
+                "dags/~/dagRuns/~/taskInstances",
+                "-F",
+                "try_number=2",
+                "-F",
+                "try_number=3",
+                "-f",
+                "state=failed",
+                "-f",
+                "state=up_for_retry",
+                "-F",
+                "limit=25",
+            ],
+        )
+
+        assert result.exit_code == 0
+        call_kwargs = mock_adapter.raw_request.call_args[1]
+        assert call_kwargs["params"] == {
+            "try_number": [2, 3],
+            "state": ["failed", "up_for_retry"],
+            "limit": 25,
+        }
+
+    def test_api_get_with_mixed_typed_and_raw_same_key(self, mocker):
+        """Repeating the same key across -F and -f preserves both values."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.raw_request.return_value = {
+            "status_code": 200,
+            "headers": {},
+            "body": {"dags": []},
+        }
+        mocker.patch("astro_airflow_mcp.cli.api.get_adapter", return_value=mock_adapter)
+
+        result = runner.invoke(app, ["api", "dags", "-F", "tags=1", "-f", "tags=prod"])
+
+        assert result.exit_code == 0
+        call_kwargs = mock_adapter.raw_request.call_args[1]
+        assert call_kwargs["params"] == {"tags": [1, "prod"]}
+
+    def test_api_post_with_repeated_fields_produces_json_array(self, mocker):
+        """Repeated -F/-f keys on non-GET without --body become a JSON list."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.raw_request.return_value = {
+            "status_code": 200,
+            "headers": {},
+            "body": {"task_instances": []},
+        }
+        mocker.patch("astro_airflow_mcp.cli.api.get_adapter", return_value=mock_adapter)
+
+        result = runner.invoke(
+            app,
+            [
+                "api",
+                "dags/my_dag/clearTaskInstances",
+                "-X",
+                "POST",
+                "-f",
+                "task_ids=t1",
+                "-f",
+                "task_ids=t2",
+                "-F",
+                "dry_run=true",
+            ],
+        )
+
+        assert result.exit_code == 0
+        call_kwargs = mock_adapter.raw_request.call_args[1]
+        assert call_kwargs["json_data"] == {"task_ids": ["t1", "t2"], "dry_run": True}
+        assert call_kwargs["params"] is None
+
+    def test_api_body_with_fields_sends_fields_as_query_params(self, mocker):
+        """Combining --body with -F/-f sends fields as query params instead of dropping them."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.raw_request.return_value = {
+            "status_code": 200,
+            "headers": {},
+            "body": {"dag_id": "my_dag", "is_paused": True},
+        }
+        mocker.patch("astro_airflow_mcp.cli.api.get_adapter", return_value=mock_adapter)
+
+        result = runner.invoke(
+            app,
+            [
+                "api",
+                "dags/my_dag",
+                "-X",
+                "PATCH",
+                "--body",
+                '{"is_paused": true}',
+                "-f",
+                "update_mask=is_paused",
+                "-f",
+                "update_mask=tags",
+            ],
+        )
+
+        assert result.exit_code == 0
+        call_kwargs = mock_adapter.raw_request.call_args[1]
+        assert call_kwargs["method"] == "PATCH"
+        assert call_kwargs["json_data"] == {"is_paused": True}
+        assert call_kwargs["params"] == {"update_mask": ["is_paused", "tags"]}
 
     def test_api_post_with_fields(self, mocker):
         """Test POST request with fields converted to JSON body."""
