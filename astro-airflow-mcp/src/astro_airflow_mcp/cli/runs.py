@@ -128,7 +128,7 @@ def _ensure_dag_unpaused(adapter: Any, dag_id: str, auto_unpause: bool) -> bool:
     if not auto_unpause:
         output_error(
             f"DAG '{dag_id}' is paused; a new run would not be scheduled. "
-            "Unpause it first (e.g., `af dags unpause {dag_id}`) or re-run without "
+            f"Unpause it first (e.g., `af dags unpause {dag_id}`) or re-run without "
             "--no-auto-unpause."
         )
         raise typer.Exit(code=1)
