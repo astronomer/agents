@@ -233,3 +233,40 @@ class TestNormalizeAirflowUrl:
 
     def test_preserves_host_and_port_when_stripping_credentials(self):
         assert normalize_airflow_url("http://u:p@host:8080/api") == "http://host:8080/api"
+
+
+class TestQuotePathSegment:
+    """Tests for quote_path_segment."""
+
+    def test_unreserved_characters_and_wildcard_preserved(self):
+        from astro_airflow_mcp.utils import quote_path_segment
+
+        assert quote_path_segment("my_dag-1.2") == "my_dag-1.2"
+        assert quote_path_segment("~") == "~"
+
+    def test_encodes_reserved_delimiters_and_percent(self):
+        from astro_airflow_mcp.utils import quote_path_segment
+
+        assert quote_path_segment("s3/data_bucket") == "s3%2Fdata_bucket"
+        assert quote_path_segment("a?b=1#frag") == "a%3Fb%3D1%23frag"
+        assert (
+            quote_path_segment("2026-01-01T00:00:00+00:00") == "2026-01-01T00%3A00%3A00%2B00%3A00"
+        )
+        assert quote_path_segment("%2e%2e") == "%252e%252e"
+        assert quote_path_segment("a b") == "a%20b"
+        assert quote_path_segment("café") == "caf%C3%A9"
+
+    def test_encodes_dot_segments_to_prevent_traversal(self):
+        from astro_airflow_mcp.utils import quote_path_segment
+
+        assert quote_path_segment(".") == "%2E"
+        assert quote_path_segment("..") == "%2E%2E"
+        assert quote_path_segment("../connections") == "..%2Fconnections"
+
+    def test_empty_raises_value_error(self):
+        import pytest
+
+        from astro_airflow_mcp.utils import quote_path_segment
+
+        with pytest.raises(ValueError, match="must not be empty"):
+            quote_path_segment("")

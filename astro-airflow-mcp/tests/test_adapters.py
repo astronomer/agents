@@ -1666,3 +1666,161 @@ class TestGetAllTaskInstances:
         with pytest.raises(ValueError, match="must be positive"):
             adapter.get_all_task_instances("dag", "run", **kwargs)
         mock_get.assert_not_called()
+
+
+class TestPathSegmentEncoding:
+    """Path identifiers must be percent-encoded to prevent path breaks and traversal."""
+
+    @staticmethod
+    def _capture_transport(captured: list[bytes]):
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(request.url.raw_path)
+            return httpx.Response(200, json={})
+
+        return httpx.MockTransport(handler)
+
+    @pytest.mark.parametrize(
+        ("adapter_cls", "version", "prefix"),
+        [
+            (AirflowV2Adapter, "2.9.0", "/api/v1"),
+            (AirflowV3Adapter, "3.1.0", "/api/v2"),
+        ],
+    )
+    def test_variable_slash_hash_query_and_traversal_encoded(
+        self, mocker, adapter_cls, version, prefix
+    ):
+        import httpx
+
+        captured: list[bytes] = []
+        transport = self._capture_transport(captured)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = adapter_cls("http://localhost:8080", version)
+
+        adapter.get_variable("s3/data_bucket")
+        adapter.get_variable("../connections")
+        adapter.get_variable("..")
+        adapter.get_variable(".")
+        adapter.get_variable("my#var?x=1")
+
+        assert captured == [
+            f"{prefix}/variables/s3%2Fdata_bucket".encode(),
+            f"{prefix}/variables/..%2Fconnections".encode(),
+            f"{prefix}/variables/%2E%2E".encode(),
+            f"{prefix}/variables/%2E".encode(),
+            f"{prefix}/variables/my%23var%3Fx%3D1".encode(),
+        ]
+
+    @pytest.mark.parametrize(
+        ("adapter_cls", "version", "prefix"),
+        [
+            (AirflowV2Adapter, "2.9.0", "/api/v1"),
+            (AirflowV3Adapter, "3.1.0", "/api/v2"),
+        ],
+    )
+    def test_dag_run_task_pool_and_mutations_encoded(self, mocker, adapter_cls, version, prefix):
+        import httpx
+
+        captured: list[bytes] = []
+        transport = self._capture_transport(captured)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = adapter_cls("http://localhost:8080", version)
+
+        adapter.get_dag("team/etl")
+        adapter.get_dag_run("team/etl", "manual__2026-01-01T00:00:00+00:00")
+        adapter.trigger_dag_run("team/etl")
+        adapter.list_tasks("team/etl")
+        adapter.get_task("team/etl", "task#a")
+        adapter.get_task_instance("team/etl", "run/1", "task#a")
+        adapter.get_task_instances("team/etl", "run/1")
+        adapter.get_task_logs("team/etl", "run/1", "task#a", try_number=2)
+        adapter.get_dag_run_upstream_asset_events("team/etl", "run/1")
+        adapter.get_pool("team/gpu")
+        adapter.pause_dag("team/etl")
+        adapter.unpause_dag("team/etl")
+        adapter.delete_dag_run("team/etl", "../../variables/prod")
+        adapter.clear_dag_run("team/etl", "run/1")
+        adapter.clear_task_instances("team/etl", "run/1", ["t1"])
+        adapter.list_dag_runs(None)
+        adapter.list_dag_runs("team/etl")
+
+        upstream_suffix = "upstreamDatasetEvents" if prefix == "/api/v1" else "upstreamAssetEvents"
+        assert captured == [
+            f"{prefix}/dags/team%2Fetl".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/manual__2026-01-01T00%3A00%3A00%2B00%3A00".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns".encode(),
+            f"{prefix}/dags/team%2Fetl/tasks".encode(),
+            f"{prefix}/dags/team%2Fetl/tasks/task%23a".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/run%2F1/taskInstances/task%23a".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/run%2F1/taskInstances?limit=100&offset=0".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/run%2F1/taskInstances/task%23a/logs/2?full_content=true".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/run%2F1/{upstream_suffix}".encode(),
+            f"{prefix}/pools/team%2Fgpu".encode(),
+            f"{prefix}/dags/team%2Fetl".encode(),
+            f"{prefix}/dags/team%2Fetl".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/..%2F..%2Fvariables%2Fprod".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns/run%2F1/clear".encode(),
+            f"{prefix}/dags/team%2Fetl/clearTaskInstances".encode(),
+            f"{prefix}/dags/~/dagRuns?limit=100&offset=0".encode(),
+            f"{prefix}/dags/team%2Fetl/dagRuns?limit=100&offset=0".encode(),
+        ]
+
+    def test_v3_dag_source_encodes_dag_id(self, mocker):
+        import httpx
+
+        captured: list[bytes] = []
+        transport = self._capture_transport(captured)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = AirflowV3Adapter("http://localhost:8080", "3.1.0")
+        adapter.get_dag_source("team/etl?x=1")
+
+        assert captured == [b"/api/v2/dagSources/team%2Fetl%3Fx%3D1"]
+
+    def test_v2_dag_source_encodes_file_token(self, mocker):
+        import httpx
+
+        captured: list[bytes] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(request.url.raw_path)
+            if request.url.path.endswith("/dags/my_dag"):
+                return httpx.Response(200, json={"file_token": "tok/with/slash?x=1"})
+            return httpx.Response(200, json={"content": "print(1)"})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.Client
+        mocker.patch(
+            "httpx.Client",
+            side_effect=lambda *a, **kw: real_client(*a, transport=transport, **kw),
+        )
+        adapter = AirflowV2Adapter("http://localhost:8080", "2.9.0")
+        adapter.get_dag_source("my_dag")
+
+        assert captured == [
+            b"/api/v1/dags/my_dag",
+            b"/api/v1/dagSources/tok%2Fwith%2Fslash%3Fx%3D1",
+        ]
+
+    @pytest.mark.parametrize(
+        ("adapter_cls", "version"),
+        [(AirflowV2Adapter, "2.9.0"), (AirflowV3Adapter, "3.1.0")],
+    )
+    def test_empty_identifier_raises_value_error(self, adapter_cls, version):
+        adapter = adapter_cls("http://localhost:8080", version)
+        with pytest.raises(ValueError, match="must not be empty"):
+            adapter.get_variable("")
+        with pytest.raises(ValueError, match="must not be empty"):
+            adapter.get_dag("")

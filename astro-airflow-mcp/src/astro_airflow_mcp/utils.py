@@ -2,9 +2,31 @@
 
 from collections import Counter
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from astro_airflow_mcp.constants import DEFAULT_LIMIT, FAILED_TASK_STATES
+
+
+def quote_path_segment(value: str) -> str:
+    """Percent-encode a single Airflow REST API URL path segment.
+
+    Encodes reserved characters such as ``/``, ``?``, ``#``, ``+``, and ``%``
+    so identifiers containing them remain within a single path segment instead
+    of breaking routing or enabling path traversal. Dot-segments (``.`` and
+    ``..``) are also percent-encoded so HTTP clients never collapse them during
+    URL normalization, while RFC 3986 unreserved characters (including ``~``
+    used as Airflow's wildcard) are preserved.
+
+    Raises:
+        ValueError: If ``value`` is empty.
+    """
+    if not value:
+        raise ValueError("Path segment must not be empty")
+    if value == ".":
+        return "%2E"
+    if value == "..":
+        return "%2E%2E"
+    return quote(value, safe="")
 
 
 def normalize_airflow_url(url: str) -> str:
