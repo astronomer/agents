@@ -36,10 +36,10 @@ def _list_tools():
     return asyncio.run(run())
 
 
-def _call_tool(name: str, args: dict):
+def _call_tool(name: str, args: dict, *, raise_on_error: bool = False):
     async def run():
         async with Client(mcp) as client:
-            return await client.call_tool(name, args)
+            return await client.call_tool(name, args, raise_on_error=raise_on_error)
 
     return asyncio.run(run())
 
@@ -88,7 +88,7 @@ class TestServerAnnotations:
 
 
 class TestStructuredErrorRoundTrip:
-    """A failing tool returns structured JSON through the MCP protocol."""
+    """A failing tool sets MCP isError=True and returns structured JSON."""
 
     def test_not_found_error_round_trips(self, mocker):
         mock_adapter = MagicMock()
@@ -96,6 +96,7 @@ class TestStructuredErrorRoundTrip:
         mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
 
         result = _call_tool("get_dag_details", {"dag_id": "nope"})
+        assert result.is_error is True
         data = json.loads(result.content[0].text)
 
         assert data["error_type"] == "NotFoundError"
@@ -110,9 +111,34 @@ class TestStructuredErrorRoundTrip:
         mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
 
         result = _call_tool("pause_dag", {"dag_id": "my_dag"})
+        assert result.is_error is True
         data = json.loads(result.content[0].text)
 
         assert data["error_type"] == "ReadOnlyError"
         assert data["retryable"] is False
         assert "read-only mode" in data["error"]
         assert data["dag_id"] == "my_dag"
+
+    def test_successful_tool_sets_is_error_false(self, mocker):
+        mock_adapter = MagicMock()
+        mock_adapter.get_dag.return_value = {"dag_id": "etl", "is_paused": False}
+        mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
+
+        result = _call_tool("get_dag_details", {"dag_id": "etl"})
+        assert result.is_error is False
+        data = json.loads(result.content[0].text)
+        assert data["dag_id"] == "etl"
+
+    def test_trigger_dag_and_wait_failure_sets_is_error_true(self, mocker):
+        mock_adapter = MagicMock()
+        mock_adapter.get_dag.side_effect = NotFoundError("dags/missing")
+        mocker.patch("astro_airflow_mcp.tools.dag_run._get_adapter", return_value=mock_adapter)
+
+        result = _call_tool("trigger_dag_and_wait", {"dag_id": "missing"})
+        assert result.is_error is True
+        data = json.loads(result.content[0].text)
+
+        assert data["error_type"] == "NotFoundError"
+        assert data["dag_id"] == "missing"
+        assert data["timed_out"] is False
+        assert data["retryable"] is True

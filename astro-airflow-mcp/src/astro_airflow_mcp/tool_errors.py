@@ -1,8 +1,9 @@
 """Structured, agent-friendly error responses for MCP tools.
 
-MCP tools in this server return JSON strings. On failure we return a JSON
-object instead of a bare ``str(exc)`` so the calling agent can tell *why* a
-call failed and decide what to do next:
+MCP tools in this server return JSON strings on success and raise
+:class:`fastmcp.exceptions.ToolError` carrying a structured JSON payload on
+failure (so FastMCP sets MCP ``isError: true`` on the ``CallToolResult`` while
+giving the calling agent actionable guidance):
 
     {
       "error": "<message>",        # always contains str(exc)
@@ -19,16 +20,17 @@ user) when both are collapsed to a bare string. ``retryable`` + ``hint``
 disambiguate them; the echoed identifiers give the model the context it needs
 to correct itself.
 
-``str(exc)`` is always kept inside ``error`` so callers (and tests) that scanned
-the old bare-string responses for substrings keep working.
+``str(exc)`` is always kept inside ``error`` so callers (and tests) that inspect
+the error payload for substrings keep working.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
+from fastmcp.exceptions import ToolError
 
 from astro_airflow_mcp.adapters.base import NotFoundError, ReadOnlyError
 
@@ -150,6 +152,13 @@ def tool_error(
     retryable: bool | None = None,
     hint: str | None = None,
     **context: Any,
-) -> str:
-    """JSON-string form of :func:`error_payload` for MCP tool return values."""
-    return json.dumps(error_payload(exc, retryable=retryable, hint=hint, **context), indent=2)
+) -> NoReturn:
+    """Raise a FastMCP :class:`ToolError` carrying :func:`error_payload` as JSON.
+
+    Raising ``ToolError`` tells FastMCP to mark the MCP ``CallToolResult`` with
+    ``isError: true`` while delivering the structured JSON payload verbatim to
+    the calling agent.
+    """
+    raise ToolError(
+        json.dumps(error_payload(exc, retryable=retryable, hint=hint, **context), indent=2)
+    )

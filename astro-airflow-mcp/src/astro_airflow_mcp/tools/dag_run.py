@@ -4,6 +4,8 @@ import json
 import time
 from typing import Any
 
+from fastmcp.exceptions import ToolError
+
 from astro_airflow_mcp.constants import DEFAULT_LIMIT, DEFAULT_OFFSET, TERMINAL_DAG_RUN_STATES
 from astro_airflow_mcp.server import (
     _get_adapter,
@@ -130,45 +132,43 @@ def _trigger_dag_and_wait_impl(
         JSON string containing the final DAG run status and any failed task details
     """
     # Step 1: Trigger the DAG
-    trigger_response = _trigger_dag_impl(
-        dag_id=dag_id,
-        conf=conf,
-    )
+    try:
+        trigger_response = _trigger_dag_impl(
+            dag_id=dag_id,
+            conf=conf,
+        )
+    except ToolError as e:
+        try:
+            trigger_err = json.loads(str(e))
+        except json.JSONDecodeError:
+            raise
+        if isinstance(trigger_err, dict):
+            raise ToolError(json.dumps({**trigger_err, "timed_out": False}, indent=2)) from e
+        raise
 
     try:
         trigger_data = json.loads(trigger_response)
     except json.JSONDecodeError as e:
-        return json.dumps(
-            {
-                **error_payload(
-                    e,
-                    hint=f"The trigger response was not valid JSON: {trigger_response}",
-                    retryable=False,
-                    dag_id=dag_id,
-                ),
-                "timed_out": False,
-            },
-            indent=2,
+        tool_error(
+            e,
+            hint=f"The trigger response was not valid JSON: {trigger_response}",
+            retryable=False,
+            dag_id=dag_id,
+            timed_out=False,
         )
 
-    # If triggering itself failed, _trigger_dag_impl returns a structured error
-    # (with hint/retryable); propagate it rather than polling a run that was
-    # never created.
+    # If triggering itself returned a structured error payload, propagate it as
+    # a ToolError rather than polling a run that was never created.
     if isinstance(trigger_data, dict) and "error" in trigger_data:
-        return json.dumps({**trigger_data, "timed_out": False}, indent=2)
+        raise ToolError(json.dumps({**trigger_data, "timed_out": False}, indent=2))
 
     dag_run_id = trigger_data.get("dag_run_id")
     if not dag_run_id:
-        return json.dumps(
-            {
-                **error_payload(
-                    RuntimeError(f"No dag_run_id in trigger response: {trigger_response}"),
-                    retryable=False,
-                    dag_id=dag_id,
-                ),
-                "timed_out": False,
-            },
-            indent=2,
+        tool_error(
+            RuntimeError(f"No dag_run_id in trigger response: {trigger_response}"),
+            retryable=False,
+            dag_id=dag_id,
+            timed_out=False,
         )
 
     # Step 2: Poll for completion
@@ -194,15 +194,14 @@ def _trigger_dag_and_wait_impl(
         time.sleep(poll_interval)
 
         # Get current status
-        status_response = _get_dag_run_impl(
-            dag_id=dag_id,
-            dag_run_id=dag_run_id,
-        )
-
         try:
+            status_response = _get_dag_run_impl(
+                dag_id=dag_id,
+                dag_run_id=dag_run_id,
+            )
             status_data = json.loads(status_response)
-        except json.JSONDecodeError:
-            # If we can't parse, continue polling
+        except (ToolError, json.JSONDecodeError):
+            # Transient poll failures should not abort waiting for an already-triggered run
             continue
 
         current_state = status_data.get("state", current_state)

@@ -5,6 +5,7 @@ import time
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 
 from astro_airflow_mcp.__main__ import discover_airflow_url
 from astro_airflow_mcp.auth import TOKEN_REFRESH_BUFFER_SECONDS, TokenManager
@@ -65,9 +66,8 @@ class TestImplFunctions:
         mock_adapter.get_dag.side_effect = Exception("DAG not found")
         mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
 
-        result = _get_dag_details_impl("nonexistent_dag")
-
-        assert "DAG not found" in result
+        with pytest.raises(ToolError, match="DAG not found"):
+            _get_dag_details_impl("nonexistent_dag")
 
     def test_list_dags_impl_success(self, mocker):
         """Test _list_dags_impl with successful response."""
@@ -231,13 +231,12 @@ class TestImplFunctions:
         mock_adapter.clear_task_instances.side_effect = Exception("DAG not found")
         mocker.patch("astro_airflow_mcp.tools.task._get_adapter", return_value=mock_adapter)
 
-        result = _clear_task_instances_impl(
-            dag_id="nonexistent_dag",
-            dag_run_id="run_123",
-            task_ids=["task1"],
-        )
-
-        assert "DAG not found" in result
+        with pytest.raises(ToolError, match="DAG not found"):
+            _clear_task_instances_impl(
+                dag_id="nonexistent_dag",
+                dag_run_id="run_123",
+                task_ids=["task1"],
+            )
 
 
 class TestConfiguration:
