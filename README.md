@@ -215,6 +215,7 @@ The `astronomer-data` plugin packages skills, hooks and the hosted Astro MCP int
 | [analyzing-data](./skills/analyzing-data/) | SQL-based analysis to answer business questions (uses background Jupyter kernel) |
 | [checking-freshness](./skills/checking-freshness/) | Check how current your data is |
 | [profiling-tables](./skills/profiling-tables/) | Comprehensive table profiling and quality assessment |
+| [validating-data-quality](./skills/validating-data-quality/) | Design and wire enforceable SQL data quality checks into Airflow DAGs |
 
 #### Data Lineage
 
@@ -265,12 +266,14 @@ flowchart LR
     init["/astronomer-data:warehouse-init"] --> analyzing["/astronomer-data:analyzing-data"]
     analyzing --> profiling["/astronomer-data:profiling-tables"]
     analyzing --> freshness["/astronomer-data:checking-freshness"]
+    profiling --> dq["/astronomer-data:validating-data-quality"]
 ```
 
 1. **Initialize** (`/astronomer-data:warehouse-init`) - One-time setup to generate `warehouse.md` with schema metadata
 2. **Analyze** (`/astronomer-data:analyzing-data`) - Answer business questions with SQL
 3. **Profile** (`/astronomer-data:profiling-tables`) - Deep dive into specific tables for statistics and quality
 4. **Check freshness** (`/astronomer-data:checking-freshness`) - Verify data is up to date before using
+5. **Validate quality** (`/astronomer-data:validating-data-quality`) - Turn quality rules into enforceable Airflow DAG checks
 
 #### DAG Development Flow
 

@@ -427,6 +427,7 @@ af api variables/old_var -X DELETE
 | **testing-dags** | Iterative test -> debug -> fix -> retest cycles |
 | **debugging-dags** | Deep root cause analysis and failure diagnosis |
 | **checking-freshness** | Checking if data is up to date or stale |
+| **validating-data-quality** | Designing and wiring enforceable SQL data quality checks into DAGs |
 | **tracing-upstream-lineage** | Finding where data comes from |
 | **tracing-downstream-lineage** | Impact analysis -- what breaks if something changes |
 | **deploying-airflow** | Deploying DAGs to production (Astro, Docker Compose, Kubernetes) |
