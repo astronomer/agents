@@ -413,6 +413,89 @@ class TestTokenManager:
 
         assert manager._token is None
 
+    @pytest.mark.parametrize("status_code", [401, 403, 500, 503])
+    def test_fetch_token_http_status_error_returns_none_and_clears_stale_token(
+        self, mocker, status_code
+    ):
+        """HTTP status errors (401/403/5xx) must clear stale tokens and return None."""
+        request = httpx.Request("POST", "http://localhost:8080/auth/token")
+        response = httpx.Response(status_code, request=request)
+
+        mock_client = mocker.Mock()
+        mock_client.post.return_value = response
+        mock_client.__enter__ = mocker.Mock(return_value=mock_client)
+        mock_client.__exit__ = mocker.Mock(return_value=False)
+        mocker.patch("httpx.Client", return_value=mock_client)
+
+        manager = TokenManager(
+            airflow_url="http://localhost:8080",
+            username="admin",
+            password="wrong",
+        )
+        # Seed a stale expired token to verify refresh failure clears it
+        manager._token = "stale_token"
+        manager._token_fetched_at = 0.0
+
+        token = manager.get_token()
+
+        assert token is None
+        assert manager._token is None
+        assert manager._token_fetched_at is None
+
+    def test_fetch_token_invalid_json_returns_none(self, mocker):
+        """Non-JSON or non-object 200 responses must not crash get_token()."""
+        request = httpx.Request("GET", "http://localhost:8080/auth/token")
+        for body in ("<html>login</html>", "null", "[]"):
+            response = httpx.Response(200, text=body, request=request)
+            mock_client = mocker.Mock()
+            mock_client.get.return_value = response
+            mock_client.__enter__ = mocker.Mock(return_value=mock_client)
+            mock_client.__exit__ = mocker.Mock(return_value=False)
+            mocker.patch("httpx.Client", return_value=mock_client)
+
+            manager = TokenManager(airflow_url="http://localhost:8080")
+            assert manager.get_token() is None
+            assert manager._token is None
+
+    def test_fetch_token_ignores_non_numeric_expires_in(self, mocker):
+        """Non-numeric expires_in must not discard a valid access_token."""
+        request = httpx.Request("GET", "http://localhost:8080/auth/token")
+        response = httpx.Response(
+            200, json={"access_token": "ok_token", "expires_in": "invalid"}, request=request
+        )
+        mock_client = mocker.Mock()
+        mock_client.get.return_value = response
+        mock_client.__enter__ = mocker.Mock(return_value=mock_client)
+        mock_client.__exit__ = mocker.Mock(return_value=False)
+        mocker.patch("httpx.Client", return_value=mock_client)
+
+        manager = TokenManager(airflow_url="http://localhost:8080")
+        assert manager.get_token() == "ok_token"
+        assert manager._token_lifetime_seconds == 1800
+
+    @pytest.mark.parametrize("expires_in", [60, 300])
+    def test_should_refresh_clamps_buffer_for_short_lived_tokens(self, expires_in):
+        """Short-lived tokens (expires_in <= buffer) must not immediately refetch."""
+        manager = TokenManager("http://localhost:8080")
+        manager._token = "short_lived_token"
+        manager._token_lifetime_seconds = float(expires_in)
+        manager._token_fetched_at = time.time()
+
+        assert manager._should_refresh() is False
+
+        # Past half the lifetime, it should refresh
+        manager._token_fetched_at = time.time() - (expires_in / 2) - 1
+        assert manager._should_refresh() is True
+
+    def test_should_refresh_zero_lifetime_refreshes_immediately(self):
+        """Zero-lifetime tokens should refresh immediately."""
+        manager = TokenManager("http://localhost:8080")
+        manager._token = "instant_expiry"
+        manager._token_lifetime_seconds = 0.0
+        manager._token_fetched_at = time.time()
+
+        assert manager._should_refresh() is True
+
     def test_get_token_fetches_when_needed(self, mocker):
         """Test get_token fetches token when refresh needed."""
         mock_response = mocker.Mock()
