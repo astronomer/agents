@@ -127,6 +127,26 @@ class AirflowV2Adapter(AirflowAdapter):
             params={"limit": limit, "offset": offset},
         )
 
+    def list_task_instances(
+        self,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """List task instances with optional wildcards and filters.
+
+        Note: Use '~' or None for dag_id/dag_run_id to query across all DAGs/runs.
+        """
+        dag_id_param = dag_id if dag_id else "~"
+        dag_run_id_param = dag_run_id if dag_run_id else "~"
+        return self._call(
+            f"dags/{dag_id_param}/dagRuns/{dag_run_id_param}/taskInstances",
+            params={"limit": limit, "offset": offset},
+            **kwargs,
+        )
+
     def get_task_logs(
         self,
         dag_id: str,

@@ -430,6 +430,26 @@ class AirflowAdapter(ABC):
             offset: Offset for pagination
         """
 
+    @abstractmethod
+    def list_task_instances(
+        self,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """List task instances across DAGs/runs with optional wildcard and filters.
+
+        Args:
+            dag_id: Optional DAG ID. Use '~' or None for all DAGs.
+            dag_run_id: Optional DAG run ID. Use '~' or None for all DAG runs.
+            limit: Maximum number of task instances to return
+            offset: Offset for pagination
+            **kwargs: Additional query filters (e.g., state, try_number, pool,
+                      operator, start_date_gte, duration_gte, order_by)
+        """
+
     def get_all_task_instances(
         self, dag_id: str, dag_run_id: str, page_size: int = 100, max_pages: int = 1000
     ) -> dict[str, Any]:

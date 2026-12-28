@@ -1,6 +1,6 @@
 """Task management CLI commands."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -72,6 +72,144 @@ def get_task_instance(
         adapter = get_adapter()
         data = adapter.get_task_instance(dag_id, dag_run_id, task_id)
         output_json(data)
+    except Exception as e:
+        output_error(str(e))
+
+
+@app.command("instances")
+def list_task_instances(
+    dag_id: Annotated[
+        str | None,
+        typer.Option("--dag-id", "-d", help="Filter by DAG ID (default: all DAGs via '~')"),
+    ] = None,
+    dag_run_id: Annotated[
+        str | None,
+        typer.Option("--run-id", "-r", help="Filter by DAG run ID (default: all runs via '~')"),
+    ] = None,
+    task_id: Annotated[
+        str | None,
+        typer.Option("--task-id", "-t", help="Filter by task ID"),
+    ] = None,
+    state: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--state",
+            "-s",
+            help="Filter by state (repeatable, e.g., -s failed -s up_for_retry)",
+        ),
+    ] = None,
+    try_number: Annotated[
+        list[int] | None,
+        typer.Option("--try", help="Filter by try/attempt number (repeatable, e.g., --try 2)"),
+    ] = None,
+    pool: Annotated[
+        list[str] | None,
+        typer.Option("--pool", help="Filter by pool name (repeatable)"),
+    ] = None,
+    operator: Annotated[
+        list[str] | None,
+        typer.Option("--operator", help="Filter by operator name (repeatable)"),
+    ] = None,
+    start_date_gte: Annotated[
+        str | None,
+        typer.Option(
+            "--start-date-gte",
+            help="Task instances with start_date >= value (e.g., 2026-01-01T00:00:00Z)",
+        ),
+    ] = None,
+    start_date_lte: Annotated[
+        str | None,
+        typer.Option(
+            "--start-date-lte",
+            help="Task instances with start_date <= value (e.g., 2026-01-01T00:00:00Z)",
+        ),
+    ] = None,
+    end_date_gte: Annotated[
+        str | None,
+        typer.Option(
+            "--end-date-gte",
+            help="Task instances with end_date >= value (e.g., 2026-01-01T00:00:00Z)",
+        ),
+    ] = None,
+    end_date_lte: Annotated[
+        str | None,
+        typer.Option(
+            "--end-date-lte",
+            help="Task instances with end_date <= value (e.g., 2026-01-01T00:00:00Z)",
+        ),
+    ] = None,
+    duration_gte: Annotated[
+        float | None,
+        typer.Option("--duration-gte", help="Task instances with duration >= seconds"),
+    ] = None,
+    duration_lte: Annotated[
+        float | None,
+        typer.Option("--duration-lte", help="Task instances with duration <= seconds"),
+    ] = None,
+    order_by: Annotated[
+        str | None,
+        typer.Option("--order-by", help="Sort field (prefix '-' for descending, e.g., -duration)"),
+    ] = None,
+    limit: Annotated[
+        int,
+        typer.Option("--limit", "-l", help="Maximum number of task instances to return"),
+    ] = 100,
+    offset: Annotated[
+        int,
+        typer.Option("--offset", "-o", help="Offset for pagination"),
+    ] = 0,
+) -> None:
+    """List task instances across DAGs and runs with triage filters.
+
+    Defaults to querying across all DAGs and DAG runs using Airflow's '~'
+    wildcard when --dag-id or --run-id is omitted.
+
+    Examples:
+        af tasks instances --state failed --limit 25
+        af tasks instances -d my_dag --try 2 --try 3
+        af tasks instances --duration-gte 60 --order-by -duration
+    """
+    try:
+        kwargs: dict[str, Any] = {}
+        if task_id:
+            kwargs["task_id"] = task_id
+        if state:
+            kwargs["state"] = state
+        if try_number:
+            kwargs["try_number"] = try_number
+        if pool:
+            kwargs["pool"] = pool
+        if operator:
+            kwargs["operator"] = operator
+        if start_date_gte:
+            kwargs["start_date_gte"] = start_date_gte
+        if start_date_lte:
+            kwargs["start_date_lte"] = start_date_lte
+        if end_date_gte:
+            kwargs["end_date_gte"] = end_date_gte
+        if end_date_lte:
+            kwargs["end_date_lte"] = end_date_lte
+        if duration_gte is not None:
+            kwargs["duration_gte"] = duration_gte
+        if duration_lte is not None:
+            kwargs["duration_lte"] = duration_lte
+        if order_by:
+            kwargs["order_by"] = order_by
+
+        adapter = get_adapter()
+        data = adapter.list_task_instances(
+            dag_id=dag_id,
+            dag_run_id=dag_run_id,
+            limit=limit,
+            offset=offset,
+            **kwargs,
+        )
+
+        if "task_instances" in data:
+            result = wrap_list_response(data["task_instances"], "task_instances", data)
+            output_json(result)
+        else:
+            output_json({"message": "No task instances found", "response": data})
     except Exception as e:
         output_error(str(e))
 
