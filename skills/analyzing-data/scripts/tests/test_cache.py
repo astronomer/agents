@@ -133,6 +133,82 @@ class TestPatternCache:
         assert cache.delete_pattern("to_delete") is False  # Already deleted
         assert "to_delete" not in cache.list_patterns()
 
+    def test_lookup_pattern_preserves_x_inside_words(self, mock_cache_dir):
+        import cache
+
+        cache.learn_pattern(
+            name="export_next",
+            question_types=["export next week"],
+            strategy=["step1"],
+            tables_used=["TABLE"],
+            gotchas=[],
+        )
+
+        matches = cache.lookup_pattern("Can you export next week's report?")
+        assert len(matches) == 1
+        assert matches[0]["name"] == "export_next"
+        assert cache.lookup_pattern("how many active users") == []
+
+    def test_lookup_pattern_does_not_vacuously_match_short_or_empty_keywords(
+        self, mock_cache_dir
+    ):
+        import cache
+
+        cache.learn_pattern(
+            name="max_tax",
+            question_types=["max tax by id"],
+            strategy=["step1"],
+            tables_used=["TABLE"],
+            gotchas=[],
+        )
+        cache.learn_pattern(
+            name="placeholder_only",
+            question_types=["", "X", "by id"],
+            strategy=["step1"],
+            tables_used=["TABLE"],
+            gotchas=[],
+        )
+
+        assert cache.lookup_pattern("how many active users signed up yesterday?") == []
+        matches = cache.lookup_pattern("what is the max tax by id")
+        assert [m["name"] for m in matches] == ["max_tax"]
+
+    def test_lookup_pattern_ignores_standalone_x_placeholder(self, mock_cache_dir):
+        import cache
+
+        cache.learn_pattern(
+            name="revenue_by_dim",
+            question_types=["revenue by X", "top X customers"],
+            strategy=["step1"],
+            tables_used=["TABLE"],
+            gotchas=[],
+        )
+
+        matches = cache.lookup_pattern("show revenue by region")
+        assert [m["name"] for m in matches] == ["revenue_by_dim"]
+
+        matches = cache.lookup_pattern("who are the top 10 customers")
+        assert [m["name"] for m in matches] == ["revenue_by_dim"]
+
+        assert cache.lookup_pattern("how many failed jobs") == []
+
+    def test_lookup_pattern_preserves_hyphenated_x_words(self, mock_cache_dir):
+        import cache
+
+        cache.learn_pattern(
+            name="xray_scans",
+            question_types=["x-ray scans"],
+            strategy=["step1"],
+            tables_used=["TABLE"],
+            gotchas=[],
+        )
+
+        assert [m["name"] for m in cache.lookup_pattern("count x-ray scans")] == [
+            "xray_scans"
+        ]
+        assert cache.lookup_pattern("count non-ray scans") == []
+        assert cache.lookup_pattern("count ray scans") == []
+
 
 class TestTableCache:
     """Tests for table schema caching."""
