@@ -9,6 +9,7 @@ from contextlib import nullcontext as does_not_raise
 from unittest.mock import MagicMock
 
 import pytest
+from fastmcp.exceptions import ToolError
 
 from astro_airflow_mcp.adapters.base import ReadOnlyError, _assert_writable
 
@@ -60,9 +61,10 @@ class TestEndToEnd:
             "astro_airflow_mcp.tools.dag._get_adapter", return_value=self._real_adapter(mocker)
         )
 
-        result = _pause_dag_impl("my_dag")
-        assert "read-only mode" in result
-        assert "PATCH" in result
+        with pytest.raises(ToolError) as exc_info:
+            _pause_dag_impl("my_dag")
+        assert "read-only mode" in str(exc_info.value)
+        assert "PATCH" in str(exc_info.value)
 
     def test_unpause_dag_blocked(self, monkeypatch, mocker):
         from astro_airflow_mcp.tools.dag import _unpause_dag_impl
@@ -72,8 +74,8 @@ class TestEndToEnd:
             "astro_airflow_mcp.tools.dag._get_adapter", return_value=self._real_adapter(mocker)
         )
 
-        result = _unpause_dag_impl("my_dag")
-        assert "read-only mode" in result
+        with pytest.raises(ToolError, match="read-only mode"):
+            _unpause_dag_impl("my_dag")
 
     def test_trigger_dag_blocked(self, monkeypatch, mocker):
         from astro_airflow_mcp.tools.dag_run import _trigger_dag_impl
@@ -83,11 +85,12 @@ class TestEndToEnd:
             "astro_airflow_mcp.tools.dag_run._get_adapter", return_value=self._real_adapter(mocker)
         )
 
-        result = _trigger_dag_impl("my_dag")
-        assert "read-only mode" in result
+        with pytest.raises(ToolError) as exc_info:
+            _trigger_dag_impl("my_dag")
+        assert "read-only mode" in str(exc_info.value)
         # _trigger_dag_impl unpause the DAG (PATCH) before triggering (POST),
         # so PATCH is the first write operation to be blocked.
-        assert "PATCH" in result
+        assert "PATCH" in str(exc_info.value)
 
     def test_clear_task_instances_blocked(self, monkeypatch, mocker):
         from astro_airflow_mcp.tools.task import _clear_task_instances_impl
@@ -97,10 +100,10 @@ class TestEndToEnd:
             "astro_airflow_mcp.tools.task._get_adapter", return_value=self._real_adapter(mocker)
         )
 
-        result = _clear_task_instances_impl(
-            dag_id="my_dag", dag_run_id="run_1", task_ids=["task1"], dry_run=False
-        )
-        assert "read-only mode" in result
+        with pytest.raises(ToolError, match="read-only mode"):
+            _clear_task_instances_impl(
+                dag_id="my_dag", dag_run_id="run_1", task_ids=["task1"], dry_run=False
+            )
 
     def test_raw_request_non_get_blocked(self, monkeypatch, mocker):
         """Covers `af api -X POST/PUT/DELETE` path."""
