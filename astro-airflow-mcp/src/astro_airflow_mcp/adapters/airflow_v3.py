@@ -381,6 +381,38 @@ class AirflowV3Adapter(AirflowAdapter):
         except NotFoundError:
             return self._handle_not_found(f"dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances")
 
+    def list_task_instances(
+        self,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """List task instances across DAGs/runs with optional wildcards and filters.
+
+        Args:
+            dag_id: Optional DAG ID. Use '~' or None for all DAGs.
+            dag_run_id: Optional DAG run ID. Use '~' or None for all DAG runs.
+            limit: Maximum number of task instances to return
+            offset: Offset for pagination
+            **kwargs: Additional filters (e.g., state, try_number, pool,
+                      operator, start_date_gte, duration_gte, order_by)
+
+        Available in Airflow 3.0+.
+        """
+        dag_id_param = dag_id if dag_id else "~"
+        dag_run_id_param = dag_run_id if dag_run_id else "~"
+        endpoint = f"dags/{dag_id_param}/dagRuns/{dag_run_id_param}/taskInstances"
+        try:
+            return self._call(
+                endpoint,
+                params={"limit": limit, "offset": offset},
+                **kwargs,
+            )
+        except NotFoundError:
+            return self._handle_not_found(endpoint)
+
     def get_task_logs(
         self,
         dag_id: str,
