@@ -104,6 +104,103 @@ class TestImplFunctions:
         assert result_data["returned_count"] == 0
         assert result_data["dags"] == []
 
+    def test_list_dags_impl_forwards_pagination_and_filters(self, mocker):
+        """Pagination and filter arguments (including False booleans) reach the adapter."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.list_dags.return_value = {
+            "dags": [{"dag_id": "etl_daily", "is_paused": False}],
+            "total_entries": 1,
+        }
+        mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
+
+        result = _list_dags_impl(
+            limit=25,
+            offset=50,
+            order_by="-dag_id",
+            tags=["etl", "prod"],
+            dag_id_pattern="etl%",
+            only_active=False,
+            paused=False,
+        )
+        data = json.loads(result)
+        assert data["total_dags"] == 1
+        mock_adapter.list_dags.assert_called_once_with(
+            limit=25,
+            offset=50,
+            order_by="-dag_id",
+            tags=["etl", "prod"],
+            dag_id_pattern="etl%",
+            only_active=False,
+            paused=False,
+        )
+
+    def test_list_dags_impl_omits_unset_optional_filters(self, mocker):
+        """Unset optional filters are not passed as kwargs to adapter.list_dags."""
+        mock_adapter = mocker.Mock()
+        mock_adapter.list_dags.return_value = {"dags": [], "total_entries": 0}
+        mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
+
+        _list_dags_impl(limit=10, offset=20)
+        mock_adapter.list_dags.assert_called_once_with(limit=10, offset=20)
+
+    def test_list_dags_mcp_tool_exposes_pagination_and_filter_schema(self, mocker):
+        """The registered list_dags MCP tool exposes pagination and filter params end-to-end."""
+        import asyncio
+
+        from fastmcp import Client
+
+        from astro_airflow_mcp.server import mcp
+
+        mock_adapter = mocker.Mock()
+        mock_adapter.list_dags.return_value = {
+            "dags": [{"dag_id": "billing_sync", "is_paused": True}],
+            "total_entries": 1,
+        }
+        mocker.patch("astro_airflow_mcp.tools.dag._get_adapter", return_value=mock_adapter)
+
+        async def run():
+            async with Client(mcp) as client:
+                tools = {t.name: t for t in await client.list_tools()}
+                props = tools["list_dags"].inputSchema["properties"]
+                result = await client.call_tool(
+                    "list_dags",
+                    {
+                        "limit": 5,
+                        "offset": 10,
+                        "order_by": "dag_id",
+                        "tags": ["billing"],
+                        "dag_id_pattern": "billing%",
+                        "only_active": True,
+                        "paused": True,
+                    },
+                )
+                return props, result
+
+        props, result = asyncio.run(run())
+
+        for param in (
+            "limit",
+            "offset",
+            "order_by",
+            "tags",
+            "dag_id_pattern",
+            "only_active",
+            "paused",
+        ):
+            assert param in props
+
+        data = json.loads(result.content[0].text)
+        assert data["returned_count"] == 1
+        mock_adapter.list_dags.assert_called_once_with(
+            limit=5,
+            offset=10,
+            order_by="dag_id",
+            tags=["billing"],
+            dag_id_pattern="billing%",
+            only_active=True,
+            paused=True,
+        )
+
     def test_list_asset_events_impl_success(self, mocker):
         """Test _list_asset_events_impl with successful response."""
         mock_response = {
