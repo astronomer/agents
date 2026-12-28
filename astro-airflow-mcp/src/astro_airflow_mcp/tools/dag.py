@@ -1,6 +1,7 @@
 """DAG management tools - get, list, source, stats, pause, unpause."""
 
 import json
+from typing import Any
 
 from astro_airflow_mcp.constants import DEFAULT_LIMIT, DEFAULT_OFFSET
 from astro_airflow_mcp.server import (
@@ -70,19 +71,41 @@ def get_dag_details(dag_id: str) -> str:
 def _list_dags_impl(
     limit: int = DEFAULT_LIMIT,
     offset: int = DEFAULT_OFFSET,
+    order_by: str | None = None,
+    tags: list[str] | None = None,
+    dag_id_pattern: str | None = None,
+    only_active: bool | None = None,
+    paused: bool | None = None,
 ) -> str:
     """Internal implementation for listing DAGs from Airflow.
 
     Args:
         limit: Maximum number of DAGs to return (default: 100)
         offset: Offset for pagination (default: 0)
+        order_by: Sort field; prefix with '-' for descending (e.g., '-dag_id')
+        tags: Optional list of tags to filter DAGs by
+        dag_id_pattern: Optional SQL LIKE pattern to filter DAG IDs (use '%' as wildcard)
+        only_active: If True, return only active DAGs; if False, include inactive DAGs
+        paused: Filter by paused status (True for paused, False for unpaused)
 
     Returns:
         JSON string containing the list of DAGs with their metadata
     """
     try:
+        kwargs: dict[str, Any] = {}
+        if order_by:
+            kwargs["order_by"] = order_by
+        if tags:
+            kwargs["tags"] = tags
+        if dag_id_pattern:
+            kwargs["dag_id_pattern"] = dag_id_pattern
+        if only_active is not None:
+            kwargs["only_active"] = only_active
+        if paused is not None:
+            kwargs["paused"] = paused
+
         adapter = _get_adapter()
-        data = adapter.list_dags(limit=limit, offset=offset)
+        data = adapter.list_dags(limit=limit, offset=offset, **kwargs)
 
         if "dags" in data:
             return _wrap_list_response(data["dags"], "dags", data)
@@ -92,17 +115,27 @@ def _list_dags_impl(
 
 
 @mcp.tool(annotations=read_only())
-def list_dags() -> str:
-    """Get information about all Apache Airflow DAGs (Directed Acyclic Graphs).
+def list_dags(
+    limit: int = DEFAULT_LIMIT,
+    offset: int = DEFAULT_OFFSET,
+    order_by: str | None = None,
+    tags: list[str] | None = None,
+    dag_id_pattern: str | None = None,
+    only_active: bool | None = None,
+    paused: bool | None = None,
+) -> str:
+    """Get information about Apache Airflow DAGs (Directed Acyclic Graphs).
 
     Use this tool when the user asks about:
     - "What DAGs are available?" or "List all DAGs"
     - "Show me the workflows" or "What pipelines exist?"
     - "Which DAGs are paused/active?"
     - DAG schedules, descriptions, or tags
-    - Finding a specific DAG by name
+    - Finding a specific DAG by name or pattern
 
     Returns comprehensive DAG metadata including:
+    - total_dags: Total number of matching DAGs across all pages
+    - returned_count: Number of DAGs included in this response
     - dag_id: Unique identifier for the DAG
     - is_paused: Whether the DAG is currently paused
     - is_active: Whether the DAG is active
@@ -112,10 +145,31 @@ def list_dags() -> str:
     - owners: Who maintains the DAG
     - file_token: Location of the DAG file
 
+    Args:
+        limit: Maximum number of DAGs to return (default: 100).
+        offset: Offset for pagination (default: 0). Use together with `limit`
+                to page through deployments with more than `limit` DAGs.
+        order_by: Sort field; prefix with '-' for descending (e.g., '-dag_id').
+        tags: Optional list of tags to filter by (e.g., ["etl", "prod"]).
+        dag_id_pattern: Optional pattern to filter DAG IDs (use '%' as wildcard,
+                        e.g., "billing%").
+        only_active: Filter by active status (True for active DAGs only,
+                     False to include inactive DAGs).
+        paused: Filter by paused status (True for paused DAGs,
+                False for unpaused DAGs).
+
     Returns:
-        JSON with list of all DAGs and their complete metadata
+        JSON with matching DAGs and pagination metadata
     """
-    return _list_dags_impl()
+    return _list_dags_impl(
+        limit=limit,
+        offset=offset,
+        order_by=order_by,
+        tags=tags,
+        dag_id_pattern=dag_id_pattern,
+        only_active=only_active,
+        paused=paused,
+    )
 
 
 def _get_dag_source_impl(dag_id: str) -> str:
