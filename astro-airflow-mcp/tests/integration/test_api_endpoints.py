@@ -4,9 +4,14 @@ These tests validate that each adapter method works correctly with both
 Airflow 2.x and 3.x. They run in CI against real Airflow containers.
 """
 
+import json
+import time
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from astro_airflow_mcp.adapters import create_adapter, detect_version
+from astro_airflow_mcp.adapters.base import AuditLogVersionError
 
 from .conftest import TEST_DAG_ID
 
@@ -195,6 +200,98 @@ class TestAssetEndpoints:
         # Response should have 'assets' key (normalized from 'datasets' in v2)
         assert "assets" in result or "available" in result
         print(f"Assets response: {result}")
+
+
+class TestEventLogEndpoints:
+    """Test audit log endpoints against real Airflow instances."""
+
+    @pytest.fixture
+    def adapter(self, airflow_url: str, airflow_username: str, airflow_password: str):
+        """Create an adapter for the test Airflow instance."""
+        return create_adapter(
+            airflow_url, basic_auth_getter=lambda: (airflow_username, airflow_password)
+        )
+
+    @pytest.fixture
+    def successful_task(self, adapter):
+        """Create a dedicated run so marking a task failed leaves the session fixture intact."""
+        # Check audit support and access before modifying the test instance.
+        try:
+            adapter.list_event_logs(dag_id=TEST_DAG_ID, limit=1)
+        except AuditLogVersionError as exc:
+            pytest.skip(str(exc))
+
+        run_id = adapter.trigger_dag_run(TEST_DAG_ID)["dag_run_id"]
+        task_id = "quick_task"
+        for _ in range(60):
+            state = adapter.get_dag_run(TEST_DAG_ID, run_id)["state"]
+            if state in {"success", "failed"}:
+                break
+            time.sleep(1)
+        assert state == "success"
+        task = adapter.get_task_instance(TEST_DAG_ID, run_id, task_id)
+        assert task["state"] == "success"
+
+        return run_id, task_id, task["end_date"]
+
+    def test_manual_failure_audit(self, adapter, successful_task):
+        """Should retrieve the audit record for a manual failure by ID on both versions."""
+        run_id, task_id, end_date = successful_task
+
+        # Airflow 2 logs the preview and the applied change under the same event name.
+        path = f"dags/{TEST_DAG_ID}/dagRuns/{run_id}/taskInstances/{task_id}"
+        body = {"new_state": "failed"}
+        is_v2 = adapter.version.startswith("2.")
+        if is_v2:
+            preview = adapter.raw_request("PATCH", path, json_data={**body, "dry_run": True})
+            assert preview["status_code"] == 200
+            assert adapter.get_task_instance(TEST_DAG_ID, run_id, task_id)["state"] == "success"
+            body["dry_run"] = False
+
+        result = adapter.raw_request("PATCH", path, json_data=body)
+        assert result["status_code"] == 200
+        assert adapter.get_task_instance(TEST_DAG_ID, run_id, task_id)["state"] == "failed"
+
+        # Use server time to avoid clock skew and exercise encoding of a positive offset.
+        end = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+        boundary = end.astimezone(timezone(timedelta(hours=1))).isoformat()
+        target = {"dag_id": TEST_DAG_ID, "dag_run_id": run_id, "task_id": task_id}
+        filters = {**target, "after": boundary}
+        page = adapter.list_event_logs(**filters)
+        changes = [r for r in page["event_logs"] if r["event"].endswith("patch_task_instance")]
+        assert changes
+        latest = changes[0]
+        assert datetime.fromisoformat(latest["when"].replace("Z", "+00:00")) > end
+        assert latest["owner"]
+        assert latest["run_id"] == run_id
+        assert latest["task_id"] == task_id
+        assert latest["dag_id"] == TEST_DAG_ID
+
+        filtered = adapter.list_event_logs(
+            **filters, owner=latest["owner"], event=latest["event"], limit=1
+        )
+        assert filtered["event_logs"] == [latest]
+
+        other_actor = adapter.list_event_logs(**filters, owner="no_such_audit_test_user")
+        assert other_actor["event_logs"] == []
+        assert other_actor["total_entries"] == 0
+        earlier = adapter.list_event_logs(**target, event=latest["event"], before=boundary)
+        assert earlier["event_logs"] == []
+
+        detail = adapter.get_event_log(latest["event_log_id"])
+        for field in ("event_log_id", "event", "owner", "when", "dag_id", "run_id", "task_id"):
+            assert detail[field] == latest[field]
+        metadata = json.loads(detail["extra"])
+        assert metadata["new_state"] == "failed"
+        assert not metadata.get("dry_run")
+        if is_v2:
+            assert len(changes) == filtered["total_entries"] == 2
+            second_page = adapter.list_event_logs(
+                **filters, owner=latest["owner"], event=latest["event"], limit=1, offset=1
+            )
+            assert second_page["event_logs"] == [changes[1]]
+            preview_record = adapter.get_event_log(changes[1]["event_log_id"])
+            assert json.loads(preview_record["extra"])["dry_run"] is True
 
 
 class TestProviderEndpoints:

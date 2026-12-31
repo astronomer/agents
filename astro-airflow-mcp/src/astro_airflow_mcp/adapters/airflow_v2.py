@@ -3,8 +3,14 @@
 from typing import Any
 
 import yaml
+from packaging.version import InvalidVersion, Version
 
-from astro_airflow_mcp.adapters.base import AirflowAdapter, NotFoundError
+from astro_airflow_mcp.adapters.base import (
+    AirflowAdapter,
+    AuditLogVersionError,
+    NotFoundError,
+)
+from astro_airflow_mcp.constants import DEFAULT_LIMIT, DEFAULT_OFFSET
 
 
 class AirflowV2Adapter(AirflowAdapter):
@@ -253,6 +259,64 @@ class AirflowV2Adapter(AirflowAdapter):
                 "upstreamDatasetEvents",
                 alternative="This endpoint requires Airflow 2.4+ and a dataset-triggered run",
             )
+
+    def _validate_event_log_version(self) -> None:
+        """Validate that the Airflow version supports event log operations."""
+        try:
+            version = Version(self.version)
+        except InvalidVersion as exc:
+            raise AuditLogVersionError(
+                f"Cannot verify Airflow version {self.version!r}. "
+                "Audit logs require Airflow 2.9.0 or later."
+            ) from exc
+        if version < Version("2.9.0"):
+            raise AuditLogVersionError(
+                f"Audit logs require Airflow 2.9.0 or later. Detected {self.version}."
+            )
+
+    def _normalize_event_log(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Rename Airflow 2's execution_date to logical_date without changing the action time."""
+        if "execution_date" in record:
+            execution_date = record.pop("execution_date")
+            record.setdefault("logical_date", execution_date)
+        return record
+
+    def list_event_logs(
+        self,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = DEFAULT_OFFSET,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        task_id: str | None = None,
+        owner: str | None = None,
+        event: str | None = None,
+        after: str | None = None,
+        before: str | None = None,
+    ) -> dict[str, Any]:
+        """List audit records with optional filters (Airflow 2.x)."""
+        self._validate_event_log_version()
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+            "order_by": "-event_log_id",
+            "dag_id": dag_id,
+            "run_id": dag_run_id,
+            "task_id": task_id,
+            "owner": owner,
+            "event": event,
+            "after": after,
+            "before": before,
+        }
+        data = self._call("eventLogs", params=params)
+        for record in data["event_logs"]:
+            self._normalize_event_log(record)
+        return data
+
+    def get_event_log(self, event_log_id: int) -> dict[str, Any]:
+        """Get a single audit record including its original request metadata."""
+        self._validate_event_log_version()
+        data = self._call(f"eventLogs/{event_log_id}")
+        return self._normalize_event_log(data)
 
     def list_variables(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """List Airflow variables."""

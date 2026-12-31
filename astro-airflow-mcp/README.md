@@ -278,6 +278,8 @@ of a changing run.
 | `list_assets` | Get assets/datasets (unified naming across versions) |
 | `list_asset_events` | Get asset/dataset events |
 | `get_upstream_asset_events` | Get asset events that triggered a specific DAG run |
+| `get_event_logs` | Get audit log entries (Airflow 2.9.0+) |
+| `get_event_log` | Get a specific audit log entry (Airflow 2.9.0+) |
 | `list_plugins` | Get installed Airflow plugins |
 | `list_providers` | Get installed provider packages |
 | `get_airflow_config` | Get Airflow configuration |
