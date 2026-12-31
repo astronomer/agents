@@ -10,6 +10,7 @@ from astro_airflow_mcp.adapters import (
     create_adapter,
     detect_version,
 )
+from astro_airflow_mcp.adapters.base import AuditLogVersionError
 from astro_airflow_mcp.auth import TokenManager
 
 
@@ -1666,3 +1667,81 @@ class TestGetAllTaskInstances:
         with pytest.raises(ValueError, match="must be positive"):
             adapter.get_all_task_instances("dag", "run", **kwargs)
         mock_get.assert_not_called()
+
+
+class TestEventLogs:
+    """Tests for Airflow 2 and 3 event log operations."""
+
+    @pytest.mark.parametrize("version", ["2.8.4", "2.9.0rc1", "unknown"])
+    def test_unsupported_version_never_sends_request(self, mocker, version):
+        """Should reject unsupported Airflow versions before querying either endpoint."""
+        adapter = AirflowV2Adapter("http://localhost", version)
+        call = mocker.patch.object(adapter, "_call")
+        with pytest.raises(AuditLogVersionError, match=r"2\.9\.0"):
+            adapter.list_event_logs()
+        with pytest.raises(AuditLogVersionError, match=r"2\.9\.0"):
+            adapter.get_event_log(1)
+        call.assert_not_called()
+
+    def test_existing_logical_date_takes_precedence(self, mocker):
+        """Should preserve logical_date when Airflow 2 returns both date fields."""
+        adapter = AirflowV2Adapter("http://localhost", "2.11.0")
+        record = {
+            "logical_date": "2026-01-01T00:00:00Z",
+            "execution_date": "2026-01-02T00:00:00Z",
+        }
+        mocker.patch.object(adapter, "_call", return_value=record)
+        assert adapter.get_event_log(41) == {"logical_date": "2026-01-01T00:00:00Z"}
+
+    @pytest.mark.parametrize("version", ["2.9.0", "2.10.0", "2.11.0", "3.1.0"])
+    def test_filtered_page_and_detail(self, mocker, version, monkeypatch):
+        """Should translate filters and normalize dates for list and detail requests."""
+        monkeypatch.setenv("AF_READ_ONLY", "true")
+        v2 = version.startswith("2.")
+        adapter = (AirflowV2Adapter if v2 else AirflowV3Adapter)("http://localhost", version)
+        record = {
+            "event_log_id": 41,
+            "when": "2026-03-01T10:00:00Z",
+            "event": "api.patch_task_instance",
+            "execution_date" if v2 else "logical_date": "2026-01-01T00:00:00Z",
+            "extra": '{"new_state":"failed"}',
+            "private": "hidden",
+            "map_index": 0,
+        }
+        call = mocker.patch.object(
+            adapter,
+            "_call",
+            side_effect=[{"event_logs": [record.copy()], "total_entries": 12}, record.copy()],
+        )
+        filters = {
+            "dag_id": "sales",
+            "dag_run_id": "manual__a+b",
+            "task_id": "load",
+            "owner": "alice",
+            "event": "api.patch_task_instance",
+            "after": "2026-03-01T08:00:00+01:00",
+            "before": "2026-03-01T11:00:00Z",
+        }
+
+        page = adapter.list_event_logs(limit=1, offset=3, **filters)
+        call.assert_called_once_with(
+            "eventLogs",
+            params={
+                "order_by": "-event_log_id" if v2 else "-id",
+                "limit": 1,
+                "offset": 3,
+                "dag_id": "sales",
+                "run_id": "manual__a+b",
+                "task_id": "load",
+                "owner": "alice",
+                "event": "api.patch_task_instance",
+                "after": "2026-03-01T08:00:00+01:00",
+                "before": "2026-03-01T11:00:00Z",
+            },
+        )
+        expected = record.copy()
+        if v2:
+            expected["logical_date"] = expected.pop("execution_date")
+        assert page == {"event_logs": [expected], "total_entries": 12}
+        assert adapter.get_event_log(41) == expected
+        call.assert_called_with("eventLogs/41")

@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from astro_airflow_mcp.constants import READ_ONLY_ENV_VAR
+from astro_airflow_mcp.constants import DEFAULT_LIMIT, DEFAULT_OFFSET, READ_ONLY_ENV_VAR
 from astro_airflow_mcp.utils import normalize_airflow_url
 
 
@@ -33,6 +33,10 @@ class NotFoundError(Exception):
     def __init__(self, endpoint: str):
         self.endpoint = endpoint
         super().__init__(f"Endpoint not found: {endpoint}")
+
+
+class AuditLogVersionError(ValueError):
+    """Raised when the Airflow version is invalid or does not support audit log operations."""
 
 
 class AirflowAdapter(ABC):
@@ -536,6 +540,48 @@ class AirflowAdapter(ABC):
 
         Returns:
             Dict with 'asset_events' list showing which events triggered this run
+        """
+
+    # Event Log Operations
+    @abstractmethod
+    def list_event_logs(
+        self,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = DEFAULT_OFFSET,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        task_id: str | None = None,
+        owner: str | None = None,
+        event: str | None = None,
+        after: str | None = None,
+        before: str | None = None,
+    ) -> dict[str, Any]:
+        """List Airflow audit records in descending event log ID order.
+
+        Args:
+            limit: Maximum number of records to return (default: 100)
+            offset: Offset for pagination (default: 0)
+            dag_id: Filter by DAG ID
+            dag_run_id: Filter by DAG run ID
+            task_id: Filter by task ID
+            owner: Filter by the account that performed the action
+            event: Filter by the exact Airflow event name
+            after: Only include actions after this ISO 8601 timestamp with timezone
+            before: Only include actions before this ISO 8601 timestamp with timezone
+
+        Returns:
+            Dict with event_logs and total_entries
+        """
+
+    @abstractmethod
+    def get_event_log(self, event_log_id: int) -> dict[str, Any]:
+        """Get a single audit record by ID.
+
+        Args:
+            event_log_id: ID of the event log entry
+
+        Returns:
+            Dict with the event log entry, including extra
         """
 
     # Variable Operations

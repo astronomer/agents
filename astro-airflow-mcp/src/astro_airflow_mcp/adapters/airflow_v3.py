@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from astro_airflow_mcp.adapters.base import AirflowAdapter, NotFoundError
+from astro_airflow_mcp.constants import DEFAULT_LIMIT, DEFAULT_OFFSET
 from astro_airflow_mcp.utils import normalize_airflow_url
 
 
@@ -256,6 +257,38 @@ class AirflowV3Adapter(AirflowAdapter):
                 "upstreamAssetEvents",
                 alternative="This endpoint requires an asset-triggered DAG run",
             )
+
+    def list_event_logs(
+        self,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = DEFAULT_OFFSET,
+        dag_id: str | None = None,
+        dag_run_id: str | None = None,
+        task_id: str | None = None,
+        owner: str | None = None,
+        event: str | None = None,
+        after: str | None = None,
+        before: str | None = None,
+    ) -> dict[str, Any]:
+        """List audit records with optional filters (Airflow 3.x)."""
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+            # Airflow 3 sorts by id, while Airflow 2 uses event_log_id.
+            "order_by": "-id",
+            "dag_id": dag_id,
+            "run_id": dag_run_id,
+            "task_id": task_id,
+            "owner": owner,
+            "event": event,
+            "after": after,
+            "before": before,
+        }
+        return self._call("eventLogs", params=params)
+
+    def get_event_log(self, event_log_id: int) -> dict[str, Any]:
+        """Get a single audit record including its original request metadata."""
+        return self._call(f"eventLogs/{event_log_id}")
 
     def list_variables(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """List Airflow variables."""
